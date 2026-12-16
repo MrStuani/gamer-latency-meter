@@ -238,6 +238,7 @@ await click("btn-start");
 ok("START com dados nao exportados pede confirmacao", confirms.length === 1, confirms);
 ok("confirm recusado nao envia nada", sent.length === 0, sent);
 ok("confirm recusado preserva os dados", get("DATA.click.length") === 3);
+ok("confirm recusado nao inicia", get("running") === false);
 
 /* ---------- START envia CONF, espera o ACK, depois START ---------- */
 confirmAnswer = true;
