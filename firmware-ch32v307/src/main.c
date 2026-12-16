@@ -4,7 +4,7 @@
  * Single HID device (mouse or keyboard) on USBHS port, polling at 8kHz (125us/microframe).
  * GPIO outputs:
  *   PA0 — click level (HIGH = pressed)
- *   PA1 — motion pulse (TIM2 CH2 one-shot, ~10us, 100% hardware)
+ *   PA1 — motion pulse (TIM2 CH2 one-shot, rises ~1us after the ISR, 10us wide, 100% hardware)
  *   PA2 — ISR debug toggle (measure ISR duration on oscilloscope)
  *   PA4 — status LED (off = not enumerated, blink = real USB IN errors,
  *         solid = polling healthy; a NAK from an idle mouse is not an error)
@@ -127,11 +127,15 @@ static void GPIO_Init_All(void)
 /******************************************************************************/
 /* TIM2 PWM One-Shot — Motion pulse 100% hardware
  *
- * The rising edge of the motion pulse happens ~10 µs AFTER the moment the ISR
- * detects motion: the channel starts LOW (PWM1 with OCPolarity_Low) and the
- * CH2CCxR preload is kept at 10, so the comparator only turns the output HIGH
- * after ~10 timer ticks (1 µs prescaler). This ~10 µs is a systematic offset
- * of the measurement and is documented as such in the README. */
+ * PWM1 with OCPolarity_Low: the output is LOW while CNT < CCR and HIGH from
+ * CCR to ARR. The one-shot stops with CNT = 0, so it idles LOW. The rising
+ * edge therefore comes MOTION_DELAY_TICKS timer ticks (1 µs prescaler) after
+ * the ISR starts the timer. 1 is the minimum: with CCR = 0 the output would
+ * idle HIGH. This delay is a systematic offset of the measurement, documented
+ * in the README; it was 10 ticks before (CCR = 10). */
+#define MOTION_DELAY_TICKS 1
+#define MOTION_PULSE_US    10
+
 static void TIM2_Motion_Init(uint16_t pulse_us)
 {
     TIM_TimeBaseInitTypeDef TIM_TimeBaseStructure = {0};
@@ -139,9 +143,9 @@ static void TIM2_Motion_Init(uint16_t pulse_us)
 
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, ENABLE);
 
-    /* Period must be > pulse so PWM1 comparator turns the output LOW and the
-       one-shot finishes in the LOW (idle) state instead of hanging HIGH. */
-    TIM_TimeBaseStructure.TIM_Period = (pulse_us * 2) - 1;
+    /* HIGH for CNT = CCR..ARR, i.e. pulse_us ticks; the update event then
+       stops the timer with CNT = 0 < CCR, back in the LOW (idle) state. */
+    TIM_TimeBaseStructure.TIM_Period = MOTION_DELAY_TICKS + pulse_us - 1;
     TIM_TimeBaseStructure.TIM_Prescaler = (SystemCoreClock / 1000000) - 1;
     TIM_TimeBaseStructure.TIM_ClockDivision = TIM_CKD_DIV1;
     TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up;
@@ -149,7 +153,7 @@ static void TIM2_Motion_Init(uint16_t pulse_us)
 
     TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1;
     TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable;
-    TIM_OCInitStructure.TIM_Pulse = pulse_us;
+    TIM_OCInitStructure.TIM_Pulse = MOTION_DELAY_TICKS;
     TIM_OCInitStructure.TIM_OCPolarity = TIM_OCPolarity_Low;
     TIM_OC2Init(TIM2, &TIM_OCInitStructure);
 
@@ -382,10 +386,10 @@ void TIM3_IRQHandler(void)
                     g_diag_motion++;
                     g_diag_dirty = 1;
 #endif
-                    /* CH2CCxR preload = 10 ticks (1 µs prescaler): the motion pulse
-                       only rises ~10 µs after this write — systematic measurement
-                       offset, documented in the README. */
-                    TIM2->CH2CVR = 10;
+                    /* CH2CCxR preload = MOTION_DELAY_TICKS (1 µs prescaler): the
+                       motion pulse rises ~1 µs after this write — systematic
+                       measurement offset, documented in the README. */
+                    TIM2->CH2CVR = MOTION_DELAY_TICKS;
                     TIM2->CNT = 0;
                     TIM2->SWEVGR |= TIM_UG;
                     TIM2->CTLR1 |= TIM_CEN;
@@ -795,7 +799,7 @@ int main(void)
         retry_ticks = ENUM_RETRY_TICKS;
     }
 
-    TIM2_Motion_Init(10);
+    TIM2_Motion_Init(MOTION_PULSE_US);
     TIM3_Init_8KHz();
 
     printf("Running @ 8kHz\r\n");

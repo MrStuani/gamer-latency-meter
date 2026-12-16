@@ -33,7 +33,7 @@ is the part that matters when you compare numbers with other tools:
 | | Detail |
 |---|---|
 | ✅ **Inside the measurement** | `T0` → `T1` edge delta, quantized to 2 PIO cycles (**~13.3&nbsp;ns @ 150&nbsp;MHz**) |
-| ⚠️ **Partly inside** | The translator's own latency: ~10&nbsp;µs systematic (the `PA1` pulse rises 10 timer ticks after the ISR writes the compare) plus **≤ ~125&nbsp;µs** of poll quantization at 8&nbsp;kHz (mean ~62&nbsp;µs) |
+| ⚠️ **Partly inside** | The translator's own latency: ~1&nbsp;µs systematic by design (the `PA1` pulse rises 1 timer tick after the ISR starts TIM2; not yet measured on a scope) plus **≤ ~125&nbsp;µs** of poll quantization at 8&nbsp;kHz (mean ~62&nbsp;µs) |
 | ❌ **Outside** | The OS/game input stack, USB enumeration, whatever the app does after it sees the report |
 
 So a number from this tool is *"action to translator GPIO"*, not *"action to
@@ -43,8 +43,10 @@ above, so a single sample is only meaningful to tens–hundreds of&nbsp;µs.
 Presenting a result as "8&nbsp;ns accurate" would not be defensible, and neither
 is presenting it as pixel latency.
 
-**Calibrating the translator's offset** — the ~10&nbsp;µs design offset is not a
-bug, it is the systematic latency of the motion pulse by design. To remove it
+**Calibrating the translator's offset** — the ~1&nbsp;µs design offset is not a
+bug, it is the systematic latency of the motion pulse by design (earlier
+firmware used ~10&nbsp;µs; the value on your board is whatever the scope
+shows). To remove it
 from your own numbers:
 
 1. Probe `PA2` (the firmware's debug toggle) and the `T1` pin on a scope, and
@@ -236,7 +238,7 @@ is a few hundred bytes smaller than the script's but runs the same code.
 
 Outputs `ch32v307-usbhid-latency.hex` / `.bin`. Flash with the WCH-LinkE.
 `PA0` = click, `PA1` = motion pulse (100% hardware via TIM2, 1 µs timer
-prescaler with the compare preload rising ~10&nbsp;µs after the ISR write).
+prescaler; the pulse rises 1 tick, ~1&nbsp;µs, after the ISR starts the timer, and is 10&nbsp;µs wide).
 HID polling runs at **8&nbsp;kHz** (`bInterval=1` over microframes).
 
 > **Which chip exactly?** The firmware targets the **CH32V30x_D8C** line at
@@ -253,13 +255,15 @@ HID polling runs at **8&nbsp;kHz** (`bInterval=1` over microframes).
 > **3.3&nbsp;V** levels, so keep everything ≤ 3.3&nbsp;V when wiring the
 > Pico&nbsp;2.
 
-### Measured latency & the ~10&nbsp;µs offset
+### Measured latency & the ~1&nbsp;µs offset
 
-The motion (T1_MOTION) rising edge fires ~10&nbsp;µs **after** the firmware
-actually sees movement: the ISR writes the timer compare and the output rises
-10 timer ticks later, with an additional one-poll-period quantization
-(≤ ~125&nbsp;µs at 8&nbsp;kHz). This ~10&nbsp;µs is **not** a bug in the
-firmware, it is the systematic latency of the motion pulse by design — see
+The motion (T1_MOTION) rising edge fires ~1&nbsp;µs **after** the firmware
+actually sees movement: the ISR starts TIM2 and the output rises one timer
+tick (1&nbsp;µs prescaler) later — one tick is the minimum, since a compare of
+0 would leave the pin idling high. On top of it comes a one-poll-period
+quantization (≤ ~125&nbsp;µs at 8&nbsp;kHz). Earlier firmware used 10 ticks
+(~10&nbsp;µs). The ~1&nbsp;µs is the design value and has **not been measured
+on a scope yet**; it is the systematic latency of the motion pulse — see
 [What this measures](#what-this-measures--and-what-it-doesnt) at the top for the
 full accounting and the calibration procedure.
 
@@ -267,7 +271,7 @@ full accounting and the calibration procedure.
 > 144&nbsp;MHz does **not** guarantee a fixed interrupt-to-GPIO latency: the full
 > path (report → USB → ISR → TIM2 → GPIO → Pico PIO) has to be verified
 > physically on your bench (oscilloscope; the translator's `PA2` debug toggle
-> shows the ISR budget). Expect the spread you see, not the nominal 10&nbsp;µs.
+> shows the ISR budget). Expect the spread you see, not the nominal 1&nbsp;µs.
 
 ### HID decode behavior
 
