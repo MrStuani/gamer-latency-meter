@@ -22,21 +22,29 @@ typedef struct {
     uint8_t  mode;             /* 0 = click, 1 = motion */
     uint32_t holdoff_us;
     uint32_t timeout_us;
+    uint32_t rest_us;          /* T0 em repouso por rest_us antes de rearmar (0 = desliga) */
+    uint32_t quiet_us;         /* nenhum T1 do eixo por quiet_us antes do T0 (0 = desliga) */
 } cfg_t;
 
 /* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
    FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
-#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000 }
+#define CFG_REST_DEFAULT_US   5000u
+#define CFG_QUIET_DEFAULT_US  5000u
+#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000, 5000, 5000 }
 
 #define CONF_HOLDOFF_MAX_US  1000000u
 #define CONF_TIMEOUT_MIN_US  100u
 #define CONF_TIMEOUT_MAX_US  4000000u     /* lat_ns e u32: satura em 4,29 s */
+#define CONF_REST_MAX_US     1000000u
+#define CONF_QUIET_MAX_US    1000000u
 
 enum { CONF_OK = 0, CONF_ERR_SYNTAX, CONF_ERR_PULL, CONF_ERR_RANGE };
 
-/* args = o que vem depois de "CONF ". Devolve CONF_OK e preenche *out. */
+/* args = o que vem depois de "CONF ":
+     <pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
+   Sem os dois ultimos, rest/quiet ficam no padrao. Devolve CONF_OK e preenche *out. */
 int  conf_parse(const char *args, cfg_t *out);
-/* Eco do #ACK CONF: "f r c 200000 100000". */
+/* Eco do #ACK CONF, sempre com os 7 campos: "f r c 200000 100000 5000 5000". */
 void conf_echo(char *buf, size_t n, const cfg_t *c);
 
 typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat_ns);

@@ -361,7 +361,7 @@ ok("RESET sem resposta aparece no log", logs()[0].cls === "e" && logs()[0].text.
 
 /* ---------- FW_DEFAULT do app = CFG_DEFAULT do firmware ---------- */
 const fw = src("firmware-rp2350/main.c");
-const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(src("firmware-rp2350/measure.h"));
+const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(src("firmware-rp2350/measure.h"));
 const fwDef = get("FW_DEFAULT");
 ok("CFG_DEFAULT encontrado no firmware", Boolean(m));
 if (m) {
