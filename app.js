@@ -177,8 +177,7 @@ function handleFrame(f) {
       DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
       if (DATA[mode].length > MAX_SAMPLES) DATA[mode].splice(0, DATA[mode].length - MAX_SAMPLES);
       stCounters.total++;
-      unsaved = true;
-      if (!running) { running = true; startedAt = Date.now(); }
+      unsaved = true;   /* nunca muda running: só START/STOP decidem a medição */
       break;
     }
     case 1: stCounters.timeouts++; log.t(I18N.t("log.timeout", { seq, us: timeoutUs() })); break;
