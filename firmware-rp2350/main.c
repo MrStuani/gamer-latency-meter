@@ -11,8 +11,11 @@
  * Arquitetura:
  *   PIO0: 3 SMs (uma por canal) iniciadas em sincronia, cada uma com contador
  *         decrescente livre -> timestamps na mesma base de tempo (ver edge_ts.pio).
- *   Core 0: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c).
- *   Core 1: USB CDC (stdio_usb), parser de comandos, envia frames binarios e linhas '#'.
+ *   Core 0: USB CDC (stdio_usb), parser de comandos, envia frames binarios e linhas '#'.
+ *           O pico-sdk exige iniciar o stdio_usb no core do alarm pool padrao (o 0),
+ *           e as interrupcoes do USB ficam nesse core.
+ *   Core 1: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c),
+ *           sem interrupcao do USB no caminho.
  *
  * Frame binario (20 bytes, little-endian) — o que o app.js espera:
  *   [0]=0xAA [1]=tipo (0 amostra, 1 timeout, 2 order, 3 dropped) [2]=modo (0 click, 1 motion)
@@ -49,12 +52,12 @@ enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 4, CMD_RESET = 8 };
 
 static const cfg_t CFG_DEFAULT = CFG_DEFAULT_INIT;
 
-/* ---------------- estado (core 0 dono; core 1 so le stats) ---------------- */
+/* ---------------- estado (core 1 dono; core 0 so le stats) ---------------- */
 static PIO  pio = pio0;
 static uint off_rise, off_fall;
 
 static cfg_t cfg = CFG_DEFAULT_INIT;
-static cfg_t cfg_new;                          /* escrito pelo core 1 */
+static cfg_t cfg_new;                          /* escrito pelo core 0 */
 static volatile uint32_t g_cmd;
 static volatile bool     g_running;
 
@@ -63,7 +66,7 @@ static pair_t   P;                             /* pareamento + contadores (measu
 
 static volatile uint32_t st_fifo_full, st_ring_ovf;
 
-/* ---------------- ring core0 -> core1 ---------------- */
+/* ---------------- ring core1 -> core0 ---------------- */
 static uint8_t ring[RING_N][FRAME_LEN];
 static volatile uint32_t ring_wr, ring_rd;
 
@@ -127,7 +130,7 @@ static void hw_restart(bool enable) {
     if (enable) pio_enable_sm_mask_in_sync(pio, 0x7);    /* mesma base de tempo nas 3 SMs */
 }
 
-/* ---------------- core 0 ---------------- */
+/* ---------------- core 1 ---------------- */
 static void clear_stats(void) {
     pair_clear_stats(&P);
     st_fifo_full = st_ring_ovf = 0;
@@ -149,7 +152,7 @@ static void handle_cmds(uint32_t c) {
     }
 }
 
-static void core0_loop(void) {
+static void measure_loop(void) {
     gpio_init(PICO_DEFAULT_LED_PIN); gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     uint32_t next_blink = 0;
     for (;;) {
@@ -172,7 +175,7 @@ static void core0_loop(void) {
     }
 }
 
-/* ---------------- USB / protocolo (core 1) ---------------- */
+/* ---------------- USB / protocolo (core 0) ---------------- */
 static void usb_write(const void *p, int n) {
     if (n > 0 && stdio_usb_connected()) stdio_usb.out_chars((const char *)p, n);   /* binario, sem CRLF */
 }
@@ -227,7 +230,7 @@ static void drain_frames(void) {
     usb_write(out, n * FRAME_LEN);
 }
 
-static void core1_main(void) {
+static void usb_loop(void) {
     char line[96]; unsigned len = 0;
     for (;;) {
         char rx[64];
@@ -245,12 +248,12 @@ static void core1_main(void) {
 
 /* ---------------- main ---------------- */
 int main(void) {
-    stdio_init_all();                                        /* USB CDC no core 0 (padrao do SDK) */
+    stdio_init_all();                                        /* USB CDC: precisa ser no core 0 */
     P.emit = emit;
     off_rise = pio_add_program(pio, &edge_rise_program);
     off_fall = pio_add_program(pio, &edge_fall_program);
     update_timing();
     hw_restart(false);                                       /* pronto, parado, aguardando START */
-    multicore_launch_core1(core1_main);
-    core0_loop();
+    multicore_launch_core1(measure_loop);                    /* pareamento no core 1 */
+    usb_loop();
 }

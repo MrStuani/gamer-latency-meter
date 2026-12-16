@@ -100,7 +100,7 @@ offset tamanho campo
 
 - **MEASURE** — latência válida: `lat_ns` = `(t1_ts − t0_ts) × 2` ciclos, em ns.
 - **TIMEOUT** — T0 foi aceito e o T1 ativo não veio dentro de `timeout_us`
-  (watchdog, medido com `time_us_32()` no core 0); o T0 pendente é descartado.
+  (watchdog, medido com `time_us_32()` no core 1); o T0 pendente é descartado.
 - **ORDER** — o timestamp do T1 é *anterior* ao do T0 pendente (diferença
   ≥ 2^31 contagens): evento espúrio ou lockstep quebrado. Ignorar/logar.
 - **DROPPED** — um novo T0 foi aceito antes do T1 do anterior; o T0 antigo é
@@ -121,7 +121,7 @@ Eventos do eixo inativo são drenados e não geram medição nem travam a FSM.
 
 ## Pareamento (`on_t0` / `on_t1` em `firmware-rp2350/main.c`)
 
-Não há uma FSM explícita: o core 0 drena os FIFOs (T0 primeiro, depois o T1 do
+Não há uma FSM explícita: o core 1 drena os FIFOs (T0 primeiro, depois o T1 do
 eixo ativo) e mantém um único T0 **pendente**.
 
 ```
@@ -157,7 +157,7 @@ STOP / RESET                           ─▶ parado; pendente limpo
 | `timeouts` / `drops` / `order` | frames TIMEOUT / DROPPED / ORDER gerados |
 | `stray` | T1 do eixo ativo sem T0 pendente (não geram frame) |
 | `fifo_full` | vezes em que o FIFO do T0 estava cheio ao ser lido (bordas podem ter se perdido) |
-| `ring_ovf` | frames descartados porque o anel core 0 → core 1 (512 frames) estava cheio |
+| `ring_ovf` | frames descartados porque o anel core 1 → core 0 (512 frames) estava cheio |
 | `hz` | relógio real do sistema (`clock_get_hz(clk_sys)`) |
 
 Todos os contadores são zerados por `START` e `RESET`. O resto da configuração

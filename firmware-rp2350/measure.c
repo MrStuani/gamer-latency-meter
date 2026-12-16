@@ -58,7 +58,7 @@ void pair_clear_stats(pair_t *p) {
     p->seq = p->ok = p->to = p->drop = p->order = p->stray = p->bounce = 0;
 }
 
-/* Repouso: o PIO so entrega bordas ativas, entao o core 0 le o nivel do pino
+/* Repouso: o PIO so entrega bordas ativas, entao o core 1 le o nivel do pino
    a cada volta (pair_poll). O token e concedido depois de rest_us seguidos em
    repouso e consumido pelo T0 aceito. Toda borda ativa reinicia a contagem,
    mesmo um pulso curto que a leitura do pino nao chegou a ver. Ler o nivel
@@ -86,7 +86,7 @@ void pair_t1(pair_t *p, uint32_t t) {
     if (!p->pend) { p->stray++; return; }
     uint32_t dt = t - p->pend_t0;
     p->pend = false;
-    /* T1 antes de T0: o core 0 drena o T0 primeiro, entao um T1 anterior lido
+    /* T1 antes de T0: o core 1 drena o T0 primeiro, entao um T1 anterior lido
        na mesma volta chega aqui (com quiet_us, os de voltas anteriores param no pair_t0). */
     if (dt >= 0x80000000u) {
         p->emit(FT_ORDER, p->pend_seq, p->pend_t0, t, 0); p->order++; return;

@@ -1,8 +1,8 @@
 /*
  * medidor-rp2350 — pareamento T0 -> T1 e parser do CONF.
  *
- * Codigo puro, sem pico-sdk: o main.c chama estas funcoes no core 0 (e no
- * core 1, para o CONF) e os testes (tests/measure.test.c) compilam no PC.
+ * Codigo puro, sem pico-sdk: o main.c chama estas funcoes no core 1 (e no
+ * core 0, para o CONF) e os testes (tests/measure.test.c) compilam no PC.
  * Timestamps t em contagens crescentes do PIO (1 contagem = 2 ciclos de clk_sys);
  * now_us em microssegundos (time_us_32()).
  */
@@ -56,7 +56,7 @@ typedef struct {
     uint32_t pend_t0, pend_seq, pend_us, last_t0, last_t1;
     bool     rest_token, rest_valid;   /* repouso: token = T0 pode rearmar */
     uint32_t rest_start;
-    /* lidos pelo core 1 no STAT */
+    /* lidos pelo core 0 no STAT */
     volatile uint32_t seq, ok, to, drop, order, stray, bounce;
 } pair_t;
 
@@ -68,7 +68,7 @@ void pair_stop(pair_t *p);          /* descarta o pendente */
 void pair_clear_stats(pair_t *p);
 void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
 void pair_t1(pair_t *p, uint32_t t);
-/* Chamar a cada volta do core 0, DEPOIS de drenar os FIFOs, com o nivel atual
+/* Chamar a cada volta do core 1, DEPOIS de drenar os FIFOs, com o nivel atual
    do pino T0 (t0_active = esta no nivel da acao). */
 void pair_poll(pair_t *p, uint32_t now_us, bool t0_active);
 
