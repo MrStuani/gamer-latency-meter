@@ -59,12 +59,17 @@ lat_ns        = lat_ciclos × 1e9 / f_clk   (satura em 0xFFFFFFFF ≈ 4,29 s)
 ### host → device (linhas ASCII, terminadas em `\n`)
 
 ```
-CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us>
+CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
     t0pull     f | up | down
     edge       r | f            (qual borda do T0 conta como "ação")
     mode       c | m            (eixo em teste: c=CLICK  m=MOTION)
     holdoff_us µs (T0 ignorado até holdoff_us após o último T0 aceito, default 200000 = 200 ms)
     timeout_us µs (watchdog T0→T1, 100 a 4000000, default 100000; o lat_ns u32 satura em 4,29 s)
+    rest_us    µs (T0 precisa ficar em repouso por rest_us antes de rearmar; 0 a 1000000, default 5000, 0 desliga)
+    quiet_us   µs (nenhum T1 do eixo nos quiet_us antes do T0; 0 a 1000000, default 5000, 0 desliga)
+
+    rest_us e quiet_us são opcionais (desde a v1.1.0): sem eles valem os
+    defaults. O #ACK CONF sempre ecoa os 7 campos; a v1.0.1 ecoava 5.
 
 START          (zera os contadores, rearma as SMs e inicia a medição)
 STOP           (desliga as SMs e descarta o T0 pendente)
@@ -75,8 +80,8 @@ RESET          (para, zera os contadores e volta à config default)
 
 Exemplos:
 ```
-CONF f r c 200000 100000
-CONF up f m 200000 100000
+CONF f r c 200000 100000 5000 5000
+CONF up f m 200000 100000 0 2000
 START
 ```
 
@@ -101,8 +106,10 @@ offset tamanho campo
 - **MEASURE** — latência válida: `lat_ns` = `(t1_ts − t0_ts) × 2` ciclos, em ns.
 - **TIMEOUT** — T0 foi aceito e o T1 ativo não veio dentro de `timeout_us`
   (watchdog, medido com `time_us_32()` no core 1); o T0 pendente é descartado.
-- **ORDER** — o timestamp do T1 é *anterior* ao do T0 pendente (diferença
-  ≥ 2^31 contagens): evento espúrio ou lockstep quebrado. Ignorar/logar.
+- **ORDER** — um T1 do eixo veio *antes* do T0: ou o T1 lido na mesma volta é
+  anterior ao T0 pendente (diferença ≥ 2^31 contagens), ou houve T1 nos
+  `quiet_us` anteriores ao T0 (aí `t1_ts` é esse T1, e o T0 não fica pendente).
+  Em movimento contínuo é o esperado; no clique, suspeite da fiação do T0.
 - **DROPPED** — um novo T0 foi aceito antes do T1 do anterior; o T0 antigo é
   descartado e o novo passa a ser o pendente. Sinal de eventos muito rápidos.
 
@@ -127,6 +134,8 @@ eixo ativo) e mantém um único T0 **pendente**.
 ```
 parado ─START─▶ medindo
 T0  com t − último_T0_aceito < holdoff ─▶ ignorado (debounce)
+T0  sem rest_us de repouso antes dele  ─▶ ignorado, bounce++
+T0  com T1 há menos de quiet_us        ─▶ ORDER (t1_ts = esse T1); nada pendente
 T0  aceito, sem pendente               ─▶ pendente = T0
 T0  aceito, com pendente               ─▶ DROPPED(pendente antigo); pendente = T0
 T1  sem pendente                       ─▶ stray++
@@ -138,15 +147,20 @@ STOP / RESET                           ─▶ parado; pendente limpo
 
 - **Holdoff** conta a partir do último T0 **aceito**, não do fim da medição:
   bordas de bounce do switch logo após a ação não viram novas medições.
-- **Ainda não implementado**: exigir que o T0 volte ao nível de repouso antes
-  de rearmar (o bounce ao *soltar* pode passar depois do holdoff) e exigir um
-  intervalo sem T1 antes de aceitar o T0 em movimento contínuo. Os dois estão
-  na Fase 4 do plano de melhorias, porque mudam a medição e precisam de bancada.
+- **Repouso** (`rest_us`): o PIO só entrega bordas ativas, então o core 1 lê o
+  nível do pino T0 a cada volta, depois de drenar os FIFOs. O T0 só rearma
+  depois de `rest_us` seguidos em repouso; toda borda ativa reinicia a
+  contagem, então o bounce ao *soltar* (depois do holdoff) não vira medição.
+  Depois de `START`/`CONF` o primeiro T0 também espera `rest_us`.
+- **Silêncio** (`quiet_us`): em movimento contínuo chega um T1 a cada 125 µs, e
+  o T0 casaria com o pulso de um movimento anterior. Um T0 a menos de
+  `quiet_us` do último T1 do eixo (casado ou não) vira ORDER. Rearmar as SMs
+  esquece o último T1, porque o contador do PIO recomeça.
 
 ## Estatísticas expostas (`STAT`)
 
 ```
-#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> fifo_full=<n> ring_ovf=<n> hz=<clk_sys>
+#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> bounce=<n> fifo_full=<n> ring_ovf=<n> hz=<clk_sys>
 ```
 
 | Campo | Significado |
@@ -156,12 +170,13 @@ STOP / RESET                           ─▶ parado; pendente limpo
 | `ok` | frames MEASURE gerados |
 | `timeouts` / `drops` / `order` | frames TIMEOUT / DROPPED / ORDER gerados |
 | `stray` | T1 do eixo ativo sem T0 pendente (não geram frame) |
+| `bounce` | T0 ignorados por não terem `rest_us` de repouso antes (desde a v1.1.0) |
 | `fifo_full` | vezes em que o FIFO do T0 estava cheio ao ser lido (bordas podem ter se perdido) |
 | `ring_ovf` | frames descartados porque o anel core 1 → core 0 (512 frames) estava cheio |
 | `hz` | relógio real do sistema (`clock_get_hz(clk_sys)`) |
 
 Todos os contadores são zerados por `START` e `RESET`. O resto da configuração
-ativa (pull, borda, holdoff, timeout) vem no eco do `#ACK CONF`.
+ativa (pull, borda, holdoff, timeout, repouso, silêncio) vem no eco do `#ACK CONF`.
 
 ## Relatórios (lado web)
 

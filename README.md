@@ -309,10 +309,18 @@ Pico 2 and it shows up as a serial port for the web app.
 
 ## Serial protocol
 
-Lines from host: `CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us>`,
+Lines from host: `CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]`,
 `START`, `STOP`, `STAT`, `VERSION`, `RESET`. Device replies with `#`-prefixed
 text and fixed **20-byte binary frames** starting `0xAA` (measure / timeout /
 order / dropped). Spec: [`docs/protocol.md`](docs/protocol.md).
+
+Besides the holdoff, two rules keep a measurement from pairing the wrong
+edges (both default to 5&nbsp;ms, set them in the app, 0 turns them off):
+**T0 rest** — `T0` has to sit at its rest level for `rest_us` before it
+re-arms, so a switch bouncing on *release* does not start a new
+measurement; **T1 quiet** — a `T0` that comes less than `quiet_us` after a
+`T1` of the tested axis is reported as ORDER instead of pairing with a pulse
+from an earlier movement (continuous motion).
 
 ## Cost vs a commercial USB analyzer
 

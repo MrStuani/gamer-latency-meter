@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v1.0.1
+ * medidor-rp2350 v1.1.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (app.js).
  *
  * Pinos (troque nos #defines):
@@ -37,7 +37,7 @@
 #include "edge_ts.pio.h"
 #include "measure.h"
 
-#define FW_VERSION      "medidor-rp2350 v1.0.1"
+#define FW_VERSION      "medidor-rp2350 v1.1.0"
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
