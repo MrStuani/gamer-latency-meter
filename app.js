@@ -642,10 +642,10 @@ function bindUI() {
     if (btn) btn.onclick = () => exportReport(kind);
   });
   $("btn-clear").onclick = () => {
-    DATA.click.length = 0; DATA.motion.length = 0;
-    stCounters = { total: 0, timeouts: 0, drops: 0 };
-    devInfo.order = 0; devInfo.stray = 0;
-    setUi(false); setUi(true); redraw();
+    clearData();
+    if (running) startedAt = Date.now();          /* segue medindo, a partir de zero */
+    else { sessionCfg = null; elapsedFinal = 0; startedAt = 0; }
+    setUi(Boolean(port)); redraw();
   };
 
   // redraw em intervalos curtos para acompanhar tráfego alto

@@ -375,5 +375,18 @@ ok("STAT manual entra no log", logs().length === nLog + 1 && logs()[0].text.star
 feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=9 stray=0 hz=150000000");
 ok("so a resposta do clique entra no log", logs().length === nLog + 1);
 
+/* ---------- Limpar sem dispositivo nao liga os botoes de comando ---------- */
+get("port = null; writer = null");
+get("pump")(frame(0, 0, 1, 700000));
+get("setUi")(false);
+cache.get("btn-clear").onclick();
+ok("Limpar sem dispositivo mantem START desligado", cache.get("btn-start").disabled === true);
+ok("Limpar sem dispositivo mantem RESET desligado", cache.get("btn-reset").disabled === true);
+ok("Limpar zera sessao e duracao", get("sessionCfg") === null && get("reportContext()").elapsedMs === 0);
+ok("Limpar zera o aviso de nao exportado", get("unsaved") === false);
+get("port = {}; writer = { write: async (b) => __sentPush(b) }");
+cache.get("btn-clear").onclick();
+ok("Limpar com dispositivo mantem START ligado", cache.get("btn-start").disabled === false);
+
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
