@@ -30,7 +30,7 @@ typedef struct {
 
 #define CONF_HOLDOFF_MAX_US  1000000u
 #define CONF_TIMEOUT_MIN_US  100u
-#define CONF_TIMEOUT_MAX_US  50000000u
+#define CONF_TIMEOUT_MAX_US  4000000u     /* lat_ns e u32: satura em 4,29 s */
 
 enum { CONF_OK = 0, CONF_ERR_SYNTAX, CONF_ERR_PULL, CONF_ERR_RANGE };
 

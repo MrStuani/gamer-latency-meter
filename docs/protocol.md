@@ -64,7 +64,7 @@ CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us>
     edge       r | f            (qual borda do T0 conta como "ação")
     mode       c | m            (eixo em teste: c=CLICK  m=MOTION)
     holdoff_us µs (T0 ignorado até holdoff_us após o último T0 aceito, default 200000 = 200 ms)
-    timeout_us µs (watchdog T0→T1,        default 100000)
+    timeout_us µs (watchdog T0→T1, 100 a 4000000, default 100000; o lat_ns u32 satura em 4,29 s)
 
 START          (zera os contadores, rearma as SMs e inicia a medição)
 STOP           (desliga as SMs e descarta o T0 pendente)

@@ -187,7 +187,10 @@ function handleFrame(f) {
   }
 }
 
-function timeoutUs() { return Number($("cfg-timeout").value) || 100000; }
+/* 100 µs a 4 s: o lat_ns do frame é u32 e satura em 4,29 s (CONF_TIMEOUT_MAX_US). */
+function timeoutUs() {
+  return Math.min(4000000, Math.max(100, Math.round(Number($("cfg-timeout").value) || 100000)));
+}
 
 function decodeText(chunk) {
   try { return new TextDecoder().decode(chunk).trim(); }
@@ -259,7 +262,7 @@ function parseAckConf(t) {
 }
 
 const confLine = () =>
-  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${$("cfg-timeout").value}`;
+  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${timeoutUs()}`;
 
 async function applyConf() {
   const cfg = parseAckConf(await command(confLine(), "CONF"));
@@ -683,7 +686,7 @@ function readConfig() {
   return {
     t0pull: $("cfg-t0pull").value, edge: $("cfg-edge").value,
     mode: $("cfg-mode").value, holdoff_ms: holdoffMs(), holdoff_us: holdoffUs(),
-    timeout_us: Number($("cfg-timeout").value)
+    timeout_us: timeoutUs()
   };
 }
 

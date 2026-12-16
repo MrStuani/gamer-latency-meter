@@ -290,6 +290,18 @@ const dcfg = get("deviceCfg");
 ok("Aplicar guarda o eco do ACK", dcfg.t0pull === "f" && dcfg.edge === "r" && dcfg.mode === "m" &&
    dcfg.holdoff_us === 3000 && dcfg.timeout_us === 200000, dcfg);
 
+/* ---------- timeout limitado a 4 s (lat_ns u32 satura em 4,29 s) ---------- */
+sent.length = 0;
+VALUES["cfg-timeout"] = "50000000";
+p = click("btn-apply");
+await tick();
+ok("timeout acima de 4 s vai como 4 s", sent[0] === "CONF up f c 200000 4000000", sent);
+feed("#ACK CONF up f c 200000 4000000");
+await p;
+ok("readConfig limita o timeout", get("readConfig()").timeout_us === 4000000, get("readConfig()"));
+ok("campo de timeout com max 4 s", /id="cfg-timeout"[^>]*max="4000000"/.test(src("index.html")));
+delete VALUES["cfg-timeout"];
+
 /* ---------- a duracao final fica guardada depois do STOP ---------- */
 const startOk = async () => {
   const q = click("btn-start");

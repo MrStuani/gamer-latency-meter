@@ -60,6 +60,10 @@ static void test_conf(void) {
     CHECK("CONF eixo", conf_parse("f r x 200000 100000", &c) == CONF_ERR_RANGE, "-");
     CHECK("CONF holdoff max", conf_parse("f r c 1000001 100000", &c) == CONF_ERR_RANGE, "-");
     CHECK("CONF timeout min", conf_parse("f r c 0 99", &c) == CONF_ERR_RANGE, "-");
+    /* lat_ns e u32: satura em 4,29 s. Timeout acima de 4 s mediria latencias
+       que o frame nao consegue carregar. */
+    CHECK("CONF timeout 4 s aceito", conf_parse("f r c 0 4000000", &c) == CONF_OK, "-");
+    CHECK("CONF timeout acima de 4 s", conf_parse("f r c 0 4000001", &c) == CONF_ERR_RANGE, "-");
 
     cfg_t d = CFG_DEFAULT_INIT;
     conf_echo(echo, sizeof echo, &d);
@@ -95,6 +99,9 @@ static void test_pairing(void) {
 
     pair_stop(&P);
     CHECK("ticks_to_ns satura", ticks_to_ns(0xFFFFFFFFu, HZ) == 0xFFFFFFFFu, "-");
+    CHECK("timeout maximo cabe no lat_ns",
+          ticks_to_ns(US(CONF_TIMEOUT_MAX_US), HZ) == CONF_TIMEOUT_MAX_US * 1000u, "lat=%u",
+          ticks_to_ns(US(CONF_TIMEOUT_MAX_US), HZ));
 }
 
 int main(void) {
