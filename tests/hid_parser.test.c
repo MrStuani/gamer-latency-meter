@@ -163,6 +163,59 @@ static void expect_fail(const char *name, const uint8_t *d, uint16_t n)
     if (r != HID_PARSE_FAIL) dump("      obtido", &l);
 }
 
+/* ---------------------------------------------------------------- */
+/* Configuration descriptors (só os pedaços que a busca lê). */
+#define CFG_HDR(total, nintf)  0x09, 0x02, (total) & 0xFF, (total) >> 8, (nintf), 0x01, 0x00, 0xA0, 0x32
+#define ITF(num, proto)        0x09, 0x04, (num), 0x00, 0x01, 0x03, 0x01, (proto), 0x00
+#define HIDD(rlen)             0x09, 0x21, 0x11, 0x01, 0x00, 0x01, 0x22, (rlen) & 0xFF, (rlen) >> 8
+#define EP_IN(addr, mps, ival) 0x07, 0x05, 0x80 | (addr), 0x03, (mps), 0x00, (ival)
+
+/* Receptor: teclado na interface 0, mouse na 1. */
+static const uint8_t CFG_KEYB_THEN_MOUSE[] = {
+    CFG_HDR(59, 2),
+    ITF(0, 1), HIDD(65), EP_IN(1, 8, 1),
+    ITF(1, 2), HIDD(120), EP_IN(2, 16, 1),
+};
+
+/* Mouse sozinho. */
+static const uint8_t CFG_MOUSE_ONLY[] = {
+    CFG_HDR(34, 1),
+    ITF(0, 2), HIDD(52), EP_IN(1, 8, 1),
+};
+
+/* Teclado sozinho: continua aceito (modo teclado). */
+static const uint8_t CFG_KEYB_ONLY[] = {
+    CFG_HDR(34, 1),
+    ITF(0, 1), HIDD(65), EP_IN(1, 8, 10),
+};
+
+/* Mouse sem endpoint IN antes do teclado: o mouse não serve, fica o teclado. */
+static const uint8_t CFG_MOUSE_NO_EP_THEN_KEYB[] = {
+    CFG_HDR(52, 2),
+    ITF(0, 2), HIDD(52),
+    ITF(1, 1), HIDD(65), EP_IN(3, 8, 1),
+};
+
+/* Nenhuma interface HID boot (ex.: pendrive). */
+static const uint8_t CFG_NO_HID[] = {
+    CFG_HDR(23, 1),
+    0x09, 0x04, 0x00, 0x00, 0x02, 0x08, 0x06, 0x50, 0x00,
+    0x07, 0x05, 0x81, 0x02, 0x40, 0x00, 0x00,
+};
+
+static void expect_intf(const char *name, const uint8_t *d, uint16_t n, uint8_t type,
+                        uint8_t num, uint16_t rlen, uint8_t ep, uint16_t mps, uint8_t ival)
+{
+    hid_intf_t it;
+    uint8_t r = HID_FindBootInterface(d, n, &it);
+    int good = (r == HID_PARSE_OK) && it.type == type && it.intf_num == num &&
+               it.report_desc_len == rlen && it.ep_addr == ep && it.ep_size == mps &&
+               it.ep_interval == ival;
+    CHECK(name, good, "esperado type=%u intf=%u rlen=%u ep=%u mps=%u ival=%u; obtido r=%u type=%u "
+          "intf=%u rlen=%u ep=%u mps=%u ival=%u", type, num, rlen, ep, mps, ival,
+          r, it.type, it.intf_num, it.report_desc_len, it.ep_addr, it.ep_size, it.ep_interval);
+}
+
 int main(void)
 {
     expect_layout("mouse simples", MOUSE_SIMPLE, sizeof MOUSE_SIMPLE, 0, 0, 8, 16, 8, 1);
@@ -185,6 +238,21 @@ int main(void)
        mouse declarado antes do corte continua valendo. */
     expect_layout("descritor cortado depois do mouse", MOUSE_ID1_CONSUMER_ID2, sizeof MOUSE_ID1_CONSUMER_ID2 - 5,
                   1, 8, 16, 24, 8, 1);
+
+
+    expect_intf("receptor: mouse preferido ao teclado", CFG_KEYB_THEN_MOUSE, sizeof CFG_KEYB_THEN_MOUSE,
+                HID_INTF_MOUSE, 1, 120, 2, 16, 1);
+    expect_intf("mouse sozinho", CFG_MOUSE_ONLY, sizeof CFG_MOUSE_ONLY, HID_INTF_MOUSE, 0, 52, 1, 8, 1);
+    expect_intf("teclado sozinho", CFG_KEYB_ONLY, sizeof CFG_KEYB_ONLY, HID_INTF_KEYBOARD, 0, 65, 1, 8, 10);
+    expect_intf("mouse sem EP IN, fica o teclado", CFG_MOUSE_NO_EP_THEN_KEYB, sizeof CFG_MOUSE_NO_EP_THEN_KEYB,
+                HID_INTF_KEYBOARD, 1, 65, 3, 8, 1);
+    {
+        hid_intf_t it;
+        CHECK("sem interface HID boot falha", HID_FindBootInterface(CFG_NO_HID, sizeof CFG_NO_HID, &it) == HID_PARSE_FAIL,
+              "esperado falha");
+        CHECK("config cortada falha", HID_FindBootInterface(CFG_MOUSE_ONLY, 25, &it) == HID_PARSE_FAIL,
+              "esperado falha");
+    }
 
     printf("%s%d passed, %d failed\n", fail ? "FALHOU " : "ok ", pass, fail);
     return fail ? 1 : 0;

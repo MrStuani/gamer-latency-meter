@@ -251,3 +251,105 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
     }
     return HID_PARSE_FAIL;
 }
+
+/*********************************************************************
+ * @fn      HID_ReadInterface
+ *
+ * @brief   Read the HID descriptor and the first IN endpoint that follow
+ *          the interface descriptor at cfg[i], up to the next interface.
+ *
+ * @return  1 if an IN endpoint was found (out filled), 0 otherwise.
+ */
+static uint8_t HID_ReadInterface( const uint8_t *cfg, uint16_t len, uint16_t i, hid_intf_t *out )
+{
+    uint16_t j = i + cfg[ i ];
+
+    memset( out, 0, sizeof( *out ) );
+    out->type     = cfg[ i + 7 ];   /* bInterfaceProtocol */
+    out->intf_num = cfg[ i + 2 ];   /* bInterfaceNumber   */
+
+    while( j + 1 < len )
+    {
+        uint8_t elen  = cfg[ j ];
+        uint8_t etype = cfg[ j + 1 ];
+
+        if( ( elen == 0 ) || ( j + elen > len ) || ( etype == 0x04 ) )
+        {
+            break;
+        }
+        if( ( etype == 0x21 ) && ( elen >= 9 ) )   /* HID descriptor */
+        {
+            /* bLength, bType, bcdHID(2), bCountry, bNumDescriptors,
+               bClassDescType(0x22), wDescriptorLength(2): bytes 7 and 8. */
+            out->report_desc_len = (uint16_t)cfg[ j + 7 ] | ( (uint16_t)cfg[ j + 8 ] << 8 );
+        }
+        else if( ( etype == 0x05 ) && ( elen >= 7 ) && ( cfg[ j + 2 ] & 0x80 ) )   /* IN endpoint */
+        {
+            out->ep_addr     = cfg[ j + 2 ] & 0x0F;
+            out->ep_size     = (uint16_t)cfg[ j + 4 ] | ( (uint16_t)cfg[ j + 5 ] << 8 );
+            out->ep_interval = cfg[ j + 6 ];
+            return 1;
+        }
+        j += elen;
+    }
+    return 0;
+}
+
+/*********************************************************************
+ * @fn      HID_FindBootInterface
+ *
+ * @brief   Pick the HID boot interface to poll from a Configuration
+ *          Descriptor. A mouse is preferred: a combo receiver often lists
+ *          its keyboard first, and taking the first match would measure
+ *          the keyboard. Without a usable mouse, the first keyboard is
+ *          returned. Only interfaces with an IN endpoint count.
+ *
+ * @param   cfg: configuration descriptor bytes (with its sub-descriptors)
+ *          len: number of bytes in cfg
+ *          out: filled with the chosen interface on success
+ *
+ * @return  HID_PARSE_OK or HID_PARSE_FAIL (no usable boot interface).
+ */
+uint8_t HID_FindBootInterface( const uint8_t *cfg, uint16_t len, hid_intf_t *out )
+{
+    hid_intf_t cand, keyb;
+    uint8_t    have_keyb = 0;
+    uint16_t   i = 0;
+
+    memset( out, 0, sizeof( *out ) );
+    memset( &keyb, 0, sizeof( keyb ) );
+
+    while( i + 1 < len )
+    {
+        uint8_t dlen  = cfg[ i ];
+        uint8_t dtype = cfg[ i + 1 ];
+
+        if( ( dlen == 0 ) || ( i + dlen > len ) )
+        {
+            break;
+        }
+        if( ( dtype == 0x04 ) && ( dlen >= 9 ) && ( cfg[ i + 5 ] == 0x03 ) &&   /* HID class */
+            ( ( cfg[ i + 7 ] == HID_INTF_MOUSE ) || ( cfg[ i + 7 ] == HID_INTF_KEYBOARD ) ) &&
+            HID_ReadInterface( cfg, len, i, &cand ) )
+        {
+            if( cand.type == HID_INTF_MOUSE )
+            {
+                *out = cand;
+                return HID_PARSE_OK;
+            }
+            if( !have_keyb )
+            {
+                keyb = cand;
+                have_keyb = 1;
+            }
+        }
+        i += dlen;
+    }
+
+    if( have_keyb )
+    {
+        *out = keyb;
+        return HID_PARSE_OK;
+    }
+    return HID_PARSE_FAIL;
+}

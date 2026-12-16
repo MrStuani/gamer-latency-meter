@@ -497,80 +497,27 @@ static void HID_SetReportLayout(uint8_t boot_protocol)
 }
 
 /******************************************************************************/
-/* Minimal Configuration Descriptor parser — find HID interface + IN endpoint */
+/* Pick the HID interface to poll (mouse preferred over keyboard, see
+   HID_FindBootInterface) and copy it into Ctl.Interface[0]. */
 static uint8_t Find_HID_EP_In(uint8_t *buf, uint16_t len)
 {
-    uint16_t i = 0;
+    hid_intf_t it;
 
-    while (i + 1 < len)
-    {
-        uint8_t dlen  = buf[i];
-        uint8_t dtype = buf[i + 1];
-        if (dlen == 0 || i + dlen > len) break;
+    if (HID_FindBootInterface(buf, len, &it) != HID_PARSE_OK)
+        return ERR_USB_UNSUPPORT;
 
-        if (dtype == 0x04)
-        {
-            PUSB_ITF_DESCR itf = (PUSB_ITF_DESCR)&buf[i];
-
-            if (itf->bInterfaceClass == 0x03 &&
-                itf->bInterfaceProtocol >= 1 &&
-                itf->bInterfaceProtocol <= 2)
-            {
-                Ctl.Interface[0].Type =
-                    (itf->bInterfaceProtocol == 1) ? DEC_KEY : DEC_MOUSE;
-                Ctl.Interface[0].IntfNum = itf->bInterfaceNumber;
-
-                uint16_t j = i + dlen;
-                while (j + 1 < len)
-                {
-                    uint8_t elen  = buf[j];
-                    uint8_t etype = buf[j + 1];
-                    if (elen == 0 || j + elen > len) break;
-                    if (etype == 0x04) break;
-
-                    if (etype == DEF_DECR_HID)
-                    {
-                        /* HID descriptor: bLength, bType, bcdHID(2), bCountry,
-                           bNumDescriptors, bClassDescType(0x22),
-                           wDescriptorLength(2) — bytes 7 and 8. */
-                        if (elen >= 9)
-                        {
-                            Ctl.Interface[0].ReportDescLen =
-                                (uint16_t)buf[j + 7] |
-                                ((uint16_t)buf[j + 8] << 8);
-                        }
-                        j += elen;
-                        continue;
-                    }
-
-                    if (etype == 0x05)
-                    {
-                        PUSB_ENDP_DESCR ep = (PUSB_ENDP_DESCR)&buf[j];
-                        if (ep->bEndpointAddress & 0x80)
-                        {
-                            Ctl.Interface[0].InEndpAddr[0] =
-                                ep->bEndpointAddress & 0x0F;
-                            Ctl.Interface[0].InEndpSize[0] =
-                                ep->wMaxPacketSizeL |
-                                ((uint16_t)ep->wMaxPacketSizeH << 8);
-                            Ctl.Interface[0].InEndpInterval[0] =
-                                ep->bInterval;
-                            Ctl.Interface[0].InEndpNum = 1;
-                            /* Ctl.InterfaceNum is set by Enumerate_Device only
-                               at the very end, so the 8 kHz ISR does not poll
-                               the IN endpoint while EP0 control transfers
-                               (SET_PROTOCOL/SET_IDLE/GET_DESCRIPTOR) are still
-                               in flight (they share the same host controller). */
-                            return ERR_SUCCESS;
-                        }
-                    }
-                    j += elen;
-                }
-            }
-        }
-        i += dlen;
-    }
-    return ERR_USB_UNSUPPORT;
+    Ctl.Interface[0].Type              = (it.type == HID_INTF_KEYBOARD) ? DEC_KEY : DEC_MOUSE;
+    Ctl.Interface[0].IntfNum           = it.intf_num;
+    Ctl.Interface[0].ReportDescLen     = it.report_desc_len;
+    Ctl.Interface[0].InEndpAddr[0]     = it.ep_addr;
+    Ctl.Interface[0].InEndpSize[0]     = it.ep_size;
+    Ctl.Interface[0].InEndpInterval[0] = it.ep_interval;
+    Ctl.Interface[0].InEndpNum         = 1;
+    /* Ctl.InterfaceNum is set by Enumerate_Device only at the very end, so the
+       8 kHz ISR does not poll the IN endpoint while EP0 control transfers
+       (SET_PROTOCOL/SET_IDLE/GET_DESCRIPTOR) are still in flight (they share
+       the same host controller). */
+    return ERR_SUCCESS;
 }
 
 /******************************************************************************/

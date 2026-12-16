@@ -44,6 +44,21 @@ typedef struct
 } hid_mouse_layout_t;
 
 /******************************************************************************/
+/* HID boot interface found in a Configuration Descriptor. */
+#define HID_INTF_KEYBOARD  1        /* bInterfaceProtocol 1 */
+#define HID_INTF_MOUSE     2        /* bInterfaceProtocol 2 */
+
+typedef struct
+{
+    uint8_t  type;                  /* HID_INTF_KEYBOARD or HID_INTF_MOUSE */
+    uint8_t  intf_num;              /* bInterfaceNumber                    */
+    uint16_t report_desc_len;       /* wDescriptorLength, 0 if absent      */
+    uint8_t  ep_addr;               /* IN endpoint number (no 0x80 bit)    */
+    uint16_t ep_size;               /* wMaxPacketSize                      */
+    uint8_t  ep_interval;           /* bInterval                           */
+} hid_intf_t;
+
+/******************************************************************************/
 /* Extract bit_size bits from buf starting at bit_off (LSB first inside each
  * byte, little-endian across bytes). Sign-extended when is_signed.
  *
@@ -72,6 +87,7 @@ static inline int32_t hid_bits( const uint8_t *buf, uint16_t bit_off, uint8_t bi
 /******************************************************************************/
 /* Function Declaration */
 extern uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layout_t *out );
+extern uint8_t HID_FindBootInterface( const uint8_t *cfg, uint16_t len, hid_intf_t *out );
 
 #ifdef __cplusplus
 }
