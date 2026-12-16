@@ -10,6 +10,7 @@ const REP_DEFAULTS = {
   "rep.axis.motion": "MOTION (T1_MOTION)",
   "rep.noData": "no samples in this axis",
   "rep.date": "Date",
+  "rep.session": "Session",
   "rep.firmware": "Firmware",
   "rep.config": "Config",
   "rep.clock": "Clock",
@@ -35,6 +36,8 @@ const REP_DEFAULTS = {
   "rep.drops": "drops",
   "rep.order": "order",
   "rep.stray": "stray",
+  "rep.lost": "lost",
+  "rep.corrupt": "corrupted",
   "rep.unknown": "unknown",
   "rep.col.axis": "axis",
 
@@ -230,13 +233,17 @@ const Report = (() => {
       timeouts: cnt.timeouts || 0,
       drops: cnt.drops || 0,
       order: dev.order || 0,
-      stray: dev.stray || 0
+      stray: dev.stray || 0,
+      lost: cnt.lost || 0,
+      corrupt: cnt.corrupt || 0
     };
     const discarded = [
       [label("rep.timeouts"), counters.timeouts],
       [label("rep.drops"), counters.drops],
       [label("rep.order"), counters.order],
-      [label("rep.stray"), counters.stray]
+      [label("rep.stray"), counters.stray],
+      [label("rep.lost"), counters.lost],
+      [label("rep.corrupt"), counters.corrupt]
     ];
     return {
       axes, counters,
@@ -246,6 +253,7 @@ const Report = (() => {
       hz: dev.hz || null,
       resolution: dev.hz ? 2e9 / dev.hz : null,
       elapsed: ctx.elapsedMs || 0,
+      session: ctx.sessionName || null,
       cfg: c,
       cfgLines: configLines(c),
       discarded,
@@ -269,6 +277,7 @@ const Report = (() => {
     const eq = "\u2550".repeat(RULE), dash = "\u2500";
     L.push(eq, " " + label("rep.title"), eq);
     const head = [
+      ...(a.session ? [[label("rep.session"), a.session]] : []),
       [label("rep.date"), stamp(a.when)],
       [label("rep.firmware"), a.firmware],
       [label("rep.clock"), a.hz ? (a.hz / 1e6) + " MHz" : NO],
@@ -309,6 +318,7 @@ const Report = (() => {
   function mdBuild(a) {
     const L = ["# " + label("rep.title"), ""];
     for (const [k, v] of [
+      ...(a.session ? [[label("rep.session"), a.session]] : []),
       [label("rep.date"), stamp(a.when)],
       [label("rep.firmware"), a.firmware],
       [label("rep.elapsed"), clock(a.elapsed)]
@@ -346,6 +356,7 @@ const Report = (() => {
     const quote = (v) => '"' + String(v).replace(/"/g, '""') + '"';
     const note = (k, v) => ("# " + k + (v === "" ? "" : ": " + v)).replace(/"/g, "'");
     L.push(note(label("rep.title"), ""));
+    if (a.session) L.push(note(label("rep.session"), a.session));
     L.push(note(label("rep.date"), stamp(a.when)));
     L.push(note(label("rep.firmware"), a.firmware));
     if (a.hz) L.push(note(label("rep.clock"), (a.hz / 1e6) + " MHz"));
@@ -375,6 +386,7 @@ const Report = (() => {
       schema: "gamer-latency-meter/report@1",
       generated_at: a.when.toISOString(),
       language: a.lang,
+      session: a.session,
       firmware: a.firmware,
       clock_hz: a.hz,
       resolution_ns: (a.resolution === null ? null : Number(a.resolution.toFixed(2))),
@@ -385,7 +397,8 @@ const Report = (() => {
         timeout_us: c.timeout_us ?? null,
         rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null
       },
-      counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray },
+      counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
+                  lost: k.lost, corrupt: k.corrupt },
       axes: {}
     };
     for (const x of a.axes) {

@@ -55,8 +55,12 @@ for (const key of [...used].sort()) {
   ok("report.js " + key, bad.length === 0, "faltando em " + bad.join(", "));
 }
 
-/* ---------- toda I18N.t("...") literal do app.js existe em todas as linguas ---------- */
-const appKeys = new Set([...src("app.js").matchAll(/I18N\.t\("([^"]+)"/g)].map((m) => m[1]));
+/* ---------- toda I18N.t("...") literal do app existe em todas as linguas ---------- */
+/* o app = os scripts do index.html além de i18n.js e report.js */
+const appFiles = [...src("index.html").matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1])
+  .filter((f) => f !== "i18n.js" && f !== "report.js");
+ok("app em >= 2 scripts", appFiles.length >= 2, appFiles.join(", "));
+const appKeys = new Set([...appFiles.map(src).join("\n").matchAll(/I18N\.t\("([^"]+)"/g)].map((m) => m[1]));
 ok("app.js usa >= 10 chaves", appKeys.size >= 10, String(appKeys.size));
 for (const key of [...appKeys].sort()) {
   const bad = LANGS.filter((l) => T[l][key] === undefined);

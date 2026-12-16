@@ -280,6 +280,37 @@
       </div>
     </section>
 
+    <!-- ===================== sessões ===================== -->
+    <section class="card">
+      <h2 data-i18n="sess.title">Sessions</h2>
+      <p class="note" data-i18n="sess.hint">Each START keeps the previous measurement here (only while this page is open). Rename them and compare two below.</p>
+      <div class="table-wrap">
+        <table class="sess-table">
+          <thead><tr>
+            <th data-i18n="sess.col.name">name</th><th data-i18n="sess.col.start">start</th>
+            <th data-i18n="sess.col.axis">axis</th><th data-i18n="sess.col.n">samples</th><th>p50</th>
+          </tr></thead>
+          <tbody id="sess-rows"></tbody>
+        </table>
+      </div>
+      <div class="grid">
+        <label>A <select id="cmp-a"></select></label>
+        <label>B <select id="cmp-b"></select></label>
+        <label><span data-i18n="sess.col.axis">axis</span>
+          <select id="cmp-axis">
+            <option value="click" selected data-i18n="cfg.mode.c">Click (T1_CLICK)</option>
+            <option value="motion" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-wrap">
+        <table class="sess-table cmp-table">
+          <thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead>
+          <tbody id="cmp-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- ===================== gráfico ===================== -->
     <section class="card">
       <h2 data-i18n="chart.title">Latency profile (active mode)</h2>
@@ -329,6 +360,10 @@
 
   <script src="i18n.js"></script>
   <script src="report.js"></script>
+  <script src="session.js"></script>
+  <script src="serial.js"></script>
+  <script src="parser.js"></script>
+  <script src="charts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

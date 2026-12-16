@@ -1,32 +1,16 @@
-/* Medidor de Latência RP2350 — lado web (WebSerial, sem dependências). */
+/* Medidor de Latência RP2350 — lado web (WebSerial, sem dependências).
+   Interface e inicialização. Os outros scripts, carregados antes pelo
+   index.html (scripts clássicos, que compartilham o escopo global):
+     session.js  estado da medição e configuração confirmada
+     serial.js   porta WebSerial e comandos com #ACK/#ERR
+     parser.js   frames binários e linhas "#" do dispositivo
+     charts.js   gráficos */
 
 "use strict";
-
-/* ============================ estado global ============================ */
-const MAX_SAMPLES = 4000;          // amostras mantidas por modo
-const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat}
-
-let port = null;
-let reader = null;
-let writer = null;
-let rxBuf = new Uint8Array(0);
-let running = false;
-let startedAt = 0;
-let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
-let stCounters = { total: 0, timeouts: 0, drops: 0 };
-let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
-let autoStatTimer = null;
-let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
-let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
-let unsaved = false;       // há amostras recebidas desde a última exportação
-let replyTimeoutMs = 1500; // espera por #ACK/#ERR de um comando
-const waiters = [];        // comandos aguardando resposta, em ordem de envio
-let logNextStat = false;   // o próximo #STAT responde ao botão STAT e vai para o log
 
 const $ = (id) => document.getElementById(id);
 const fmtUs = (ns) => (ns === undefined || ns === null) ? "—"
                       : Report.num(ns / 1000, ns < 100000 ? 2 : 1) + " µs";
-const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /* ============================ tema claro/escuro ============================ */
 function readTheme() {
@@ -56,15 +40,7 @@ function logLine(cls, text) {
 
 const log = { m: (t) => logLine("m", t), t: (t) => logLine("t", t), e: (t) => logLine("e", t) };
 
-/* ============================ estatísticas ============================ */
-/* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
-const elapsedNow = () => (running && startedAt ? Date.now() - startedAt : elapsedFinal);
-
-function stopClock() {
-  if (running && startedAt) elapsedFinal = Date.now() - startedAt;
-  running = false;
-}
-
+/* ============================ estatísticas na tela ============================ */
 function fmtClock(ms) {
   const s = ms / 1000;
   return s < 90 ? Report.num(s, 1) + " " + I18N.t("unit.s") : Report.num(s / 60, 1) + " " + I18N.t("unit.min");
@@ -85,186 +61,12 @@ function refreshStats() {
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
 }
 
-/* ============================ gráficos ============================ */
-function drawScatter() {
-  const cvs = $("chart-main");
-  const ctx = cvs.getContext("2d");
-  const W = cvs.width, H = cvs.height;
-  ctx.clearRect(0, 0, W, H);
-
-  const arr = DATA[currentMode()];
-  const n = arr.length;
-  if (!n) return;
-
-  const use = arr.slice(-MAX_SAMPLES);
-  let min = Infinity, max = -Infinity;
-  for (const s of use) { if (s.lat < min) min = s.lat; if (s.lat > max) max = s.lat; }
-  const span = (max - min) || 1;
-  const padT = 8, padB = 22, padL = 48;
-
-  // grid — mesma regra de unidade do relatório: µs abaixo de 1 ms, ms acima.
-  // As casas decimais seguem o passo da grade, para rótulos vizinhos não saírem iguais.
-  const u = Report.unitOf(max);
-  const step = span / 4 / u.div;
-  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
-  ctx.strokeStyle = cssVar("--grid");
-  ctx.fillStyle = cssVar("--mut");
-  ctx.font = "10px monospace";
-  for (let i = 0; i <= 4; i++) {
-    const y = padT + (i / 4) * (H - padT - padB);
-    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - 6, y); ctx.stroke();
-    const v = max - (i / 4) * span;
-    ctx.fillText(Report.num(v / u.div, digits) + " " + u.label, 2, y + 3);
-  }
-
-  const xFor = (i) => padL + (i / Math.max(1, use.length - 1)) * (W - padL - 6);
-  const yFor = (v) => padT + (1 - (v - min) / span) * (H - padT - padB);
-
-  ctx.fillStyle = cssVar("--acc");
-  ctx.beginPath();
-  for (let i = 0; i < use.length; i++) {
-    ctx.moveTo(xFor(i) + 1, yFor(use[i].lat));
-    ctx.arc(xFor(i), yFor(use[i].lat), 1.6, 0, 6.2832);
-  }
-  ctx.fill();
-
-  // média móvel
-  ctx.strokeStyle = cssVar("--acc2");
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  const WINDOW = 64;
-  for (let i = 0; i < use.length; i++) {
-    let s = 0, c = 0;
-    for (let j = Math.max(0, i - WINDOW); j <= i; j++) { s += use[j].lat; c++; }
-    const mx = xFor(i), my = yFor(s / c);
-    i === 0 ? ctx.moveTo(mx, my) : ctx.lineTo(mx, my);
-  }
-  ctx.stroke();
-}
-
-function drawHistogram() {
-  const cvs = $("chart-hist");
-  const ctx = cvs.getContext("2d");
-  const W = cvs.width, H = cvs.height;
-  ctx.clearRect(0, 0, W, H);
-
-  const arr = DATA[currentMode()].slice(-256);
-  const n = arr.length;
-  if (!n) return;
-  let min = Infinity, max = -Infinity;
-  for (const s of arr) { if (s.lat < min) min = s.lat; if (s.lat > max) max = s.lat; }
-  const span = (max - min) || 1;
-  const BINS = 40;
-  const counts = new Array(BINS).fill(0);
-  for (const s of arr) counts[Math.min(BINS - 1, Math.floor(((s.lat - min) / span) * BINS))]++;
-  const peak = Math.max(...counts);
-  const bw = W / BINS;
-
-  ctx.fillStyle = cssVar("--acc");
-  for (let i = 0; i < BINS; i++) {
-    const h = (counts[i] / peak) * (H - 24);
-    ctx.fillRect(i * bw + 1, H - h, bw - 2, h);
-  }
-}
-
-/* ============================ parser do stream ============================ */
+/* ============================ configuração da tela ============================ */
 function currentMode() { return $("cfg-mode").value === "m" ? "motion" : "click"; }
-
-function handleFrame(f) {
-  const mode = f.mode === 1 ? "motion" : "click";
-  const seq  = f.seq;
-  switch (f.type) {
-    case 0: {
-      DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
-      if (DATA[mode].length > MAX_SAMPLES) DATA[mode].splice(0, DATA[mode].length - MAX_SAMPLES);
-      stCounters.total++;
-      unsaved = true;   /* nunca muda running: só START/STOP decidem a medição */
-      break;
-    }
-    case 1: stCounters.timeouts++; log.t(I18N.t("log.timeout", { seq, us: timeoutUs() })); break;
-    case 2: log.e(I18N.t("log.order", { seq: seq })); break;
-    case 3: stCounters.drops++;  log.t(I18N.t("log.dropped", { seq })); break;
-  }
-}
 
 /* 100 µs a 4 s: o lat_ns do frame é u32 e satura em 4,29 s (CONF_TIMEOUT_MAX_US). */
 function timeoutUs() {
   return Math.min(4000000, Math.max(100, Math.round(Number($("cfg-timeout").value) || 100000)));
-}
-
-function decodeText(chunk) {
-  try { return new TextDecoder().decode(chunk).trim(); }
-  catch { return ""; }
-}
-
-function handleText(t) {
-  if (!t || !t.startsWith("#")) return;
-  if (t.startsWith("#STAT")) {
-    /* O STAT automático (a cada 2 s) só atualiza devInfo: no log ele expulsaria
-       os eventos que importam. O pedido manual continua aparecendo. */
-    parseStat(t);
-    if (logNextStat) { logNextStat = false; log.m(t); }
-    return;
-  }
-  if (t.startsWith("#VER")) {
-    devInfo.ver = t.replace(/^#VER\s*/i, "").trim() || null;
-    log.m(t);
-    return;
-  }
-  (t.startsWith("#ERR") ? log.e : log.m)(t);
-  settleReply(t);
-}
-
-/* ============================ comandos com resposta ============================ */
-/* O firmware responde a cada linha, na ordem, com #ACK <cmd> ... ou #ERR ...;
-   a resposta é casada com o comando mais antigo ainda pendente. */
-function settleReply(t) {
-  const w = waiters[0];
-  if (!w) return;
-  if (t.startsWith("#ACK " + w.cmd)) { dropWaiter(w); w.resolve(t); }
-  else if (t.startsWith("#ERR")) { dropWaiter(w); w.reject(new Error(I18N.t("log.cmdErr", { cmd: w.cmd, msg: t }))); }
-}
-
-function dropWaiter(w) {
-  clearTimeout(w.timer);
-  const i = waiters.indexOf(w);
-  if (i >= 0) waiters.splice(i, 1);
-}
-
-function rejectAllWaiters(msg) {
-  while (waiters.length) { const w = waiters[0]; dropWaiter(w); w.reject(new Error(msg)); }
-}
-
-/* Envia uma linha e resolve com o texto do #ACK. Rejeita com #ERR ou sem resposta. */
-async function command(line, cmd) {
-  const reply = new Promise((resolve, reject) => {
-    const w = { cmd, resolve, reject };
-    w.timer = setTimeout(() => { dropWaiter(w); reject(new Error(I18N.t("log.noReply", { cmd }))); }, replyTimeoutMs);
-    waiters.push(w);
-  });
-  if (!writer) rejectAllWaiters(I18N.t("log.noReply", { cmd }));
-  else {
-    try { await sendLine(line); }
-    catch (e) { rejectAllWaiters(I18N.t("log.noReply", { cmd }) + " " + e); }
-  }
-  return reply;
-}
-
-/* Configuração no formato de readConfig(), a partir dos valores do firmware.
-   rest/quiet null = firmware antigo, que não informa esses campos. */
-function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us, rest_us = null, quiet_us = null) {
-  const ms = (us) => (us === null ? null : us / 1000);
-  return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us,
-           rest_ms: ms(rest_us), rest_us, quiet_ms: ms(quiet_us), quiet_us };
-}
-
-/* "#ACK CONF up f c 200000 100000 5000 5000" -> configuração confirmada.
-   O firmware até a v1.0.1 ecoa só os 5 primeiros campos. */
-function parseAckConf(t) {
-  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
-  if (!m) return null;
-  const opt = (v) => (v === undefined ? null : Number(v));
-  return cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5]), opt(m[6]), opt(m[7]));
 }
 
 const confLine = () =>
@@ -279,20 +81,13 @@ async function applyConf() {
   return cfg;
 }
 
-function clearData() {
-  DATA.click.length = 0; DATA.motion.length = 0;
-  stCounters = { total: 0, timeouts: 0, drops: 0 };
-  devInfo.order = 0; devInfo.stray = 0;
-  unsaved = false;
-}
-
-/* START: confirma o descarte, envia CONF, espera o ACK, limpa e só então inicia.
-   A limpeza vem antes do START para nenhuma amostra nova cair no meio dela. */
+/* START: envia CONF, espera o ACK, guarda a medição anterior como sessão, limpa
+   e só então inicia. Nada é descartado, então não há o que confirmar. A limpeza
+   vem antes do START para nenhuma amostra nova cair no meio dela. */
 async function startMeasurement() {
-  const hasData = DATA.click.length > 0 || DATA.motion.length > 0;
-  if (unsaved && hasData && !confirm(I18N.t("confirm.discard"))) return;
   try {
     await applyConf();
+    archiveSession();
     clearData();
     await command("START", "START");
   } catch (e) {
@@ -304,98 +99,75 @@ async function startMeasurement() {
   startedAt = Date.now();
   elapsedFinal = 0;
   running = true;
+  renderSessions();
   redraw();
 }
 
-function parseStat(t) {
-  const re = /(\w+)=(\S+)/g;
-  let m;
-  while ((m = re.exec(t)) !== null) {
-    if (m[1] === "hz") devInfo.hz = Number(m[2]) || null;
-    else if (m[1] === "order") devInfo.order = Number(m[2]) || 0;
-    else if (m[1] === "stray") devInfo.stray = Number(m[2]) || 0;
-  }
+/* ============================ sessões ============================ */
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const axisOf = (s) => (s.cfg && s.cfg.mode === "m" ? "motion" : "click");
+const COMPARE_LABEL = { n: "rep.samples", min: "rep.min", p50: "rep.p50", mean: "rep.mean",
+                        p95: "rep.p95", p99: "rep.p99", max: "rep.max", std: "rep.std" };
+
+function fmtTime(ms) {
+  if (!ms) return "\u2014";
+  try { return new Date(ms).toLocaleTimeString(I18N.lang); } catch { return new Date(ms).toISOString(); }
 }
 
-function pump(append) {
-  // acumula
-  let buf = new Uint8Array(rxBuf.length + append.length);
-  buf.set(rxBuf, 0);
-  buf.set(append, rxBuf.length);
-  let i = 0;
-
-  while (i < buf.length) {
-    if (buf[i] === 0xAA) {
-      if (buf.length - i < 20) break;          // espera frame inteiro
-      const f = { type: buf[i + 1], mode: buf[i + 2] };
-      const dv = new DataView(buf.buffer, buf.byteOffset + i);
-      f.seq = dv.getUint32(4, true);
-      f.t0  = dv.getUint32(8, true);
-      f.t1  = dv.getUint32(12, true);
-      f.lat = dv.getUint32(16, true);
-      handleFrame(f);
-      i += 20;
-    } else {
-      let nl = -1;
-      for (let j = i; j < buf.length; j++) if (buf[j] === 0x0A) { nl = j; break; }
-      if (nl < 0) break;                        // espera '\n'
-      const t = decodeText(buf.subarray(i, nl));
-      handleText(t);
-      i = nl + 1;
-    }
-  }
-
-  rxBuf = buf.slice(i);                         // resto pendente
-  if (rxBuf.length > 128 * 1024) { log.e(I18N.t("log.bufOverflow")); rxBuf = new Uint8Array(0); }
-  redraw();
+/* Mantém a escolha do usuário se ela ainda existe; senão, a padrão. */
+function fillSelect(sel, list, fallback) {
+  const keep = Number(sel.value);
+  const ids = list.map((s) => s.id);
+  sel.innerHTML = list.map((s) => `<option value="${s.id}">${esc(sessionName(s))}` +
+    (s.current ? " " + esc(I18N.t("sess.current")) : "") + "</option>").join("");
+  sel.value = String(ids.includes(keep) ? keep : fallback);
 }
 
-/* ============================ serial ============================ */
-async function sendLine(cmd) {
-  if (!writer) return;
-  await writer.write(new TextEncoder().encode(cmd + "\n"));
+function renderSessions() {
+  const list = sessionList();
+  $("sess-rows").innerHTML = list.slice().reverse().map((s) => {
+    const axis = axisOf(s), st = Report.statsOf(s.data[axis]);
+    const n = s.data.click.length + s.data.motion.length;
+    return `<tr><td><input class="sess-name" data-id="${s.id}" maxlength="40" value="${esc(sessionName(s))}" />` +
+      (s.current ? ` <span class="note">${esc(I18N.t("sess.current"))}</span>` : "") + "</td>" +
+      `<td>${esc(fmtTime(s.startedAt))}</td><td>${esc(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c"))}</td>` +
+      `<td>${n}</td><td>${st ? esc(fmtUs(st.p50)) : "\u2014"}</td></tr>`;
+  }).join("");
+
+  const a = $("cmp-a"), b = $("cmp-b");
+  const prev = list.length > 1 ? list[list.length - 2].id : list[0].id;
+  fillSelect(a, list, prev);
+  fillSelect(b, list, list[list.length - 1].id);
+  const axis = $("cmp-axis").value === "motion" ? "motion" : "click";
+  const fmt = (key, v) => (v === null ? "\u2014" : key === "n" ? String(v) : fmtUs(v));
+  const fmtDelta = (key, d) => (d === null ? "\u2014" : (d > 0 ? "+" : d < 0 ? "\u2212" : "") +
+    (key === "n" ? String(Math.abs(d)) : fmtUs(Math.abs(d))));
+  $("cmp-rows").innerHTML = compareSessions(Number(a.value), Number(b.value), axis).map((r) =>
+    `<tr><th>${esc(I18N.t(COMPARE_LABEL[r.key]))}</th><td>${esc(fmt(r.key, r.a))}</td>` +
+    `<td>${esc(fmt(r.key, r.b))}</td><td>${esc(fmtDelta(r.key, r.delta))}</td></tr>`).join("");
 }
 
-async function connect() {
-  try {
-    port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 115200 });
-    writer = port.writable.getWriter();
-    await port.setSignals?.({ dataTerminalReady: true });
-
-    setUi(true);
-    log.m(I18N.t("log.connected"));
-
-    const loop = async () => {
-      reader = port.readable.getReader();
-      while (port) {
-        let r;
-        try { r = await reader.read(); }
-        catch (e) { if (port) log.e(I18N.t("log.readFailed") + e); break; }
-        if (r.done) break;
-        if (r.value && r.value.length) pump(r.value);
-      }
-      if (port) disconnect();
-    };
-    loop();
-    autoStatTimer = setInterval(() => { if (port) sendLine("STAT"); }, 2000);
-    await sendLine("VERSION");
-  } catch (e) {
-    log.e(I18N.t("log.connectError") + e);
-    if (port) { try { await port.close(); } catch {} port = null; }
-    setUi(false);
-  }
+/* Re-render periódico (p50 e contagem da sessão atual mudam ao vivo), mas não
+   enquanto alguém digita um nome: o innerHTML apagaria o campo. */
+let lastSessRender = 0;
+function maybeRenderSessions() {
+  const now = Date.now();
+  if (now - lastSessRender < 1000) return;
+  const f = document.activeElement;
+  if (f && f.classList && f.classList.contains("sess-name")) return;
+  lastSessRender = now;
+  renderSessions();
 }
 
-async function disconnect() {
-  clearInterval(autoStatTimer);
-  rejectAllWaiters(I18N.t("log.disconnected"));
-  if (reader) { try { await reader.releaseLock(); } catch {} reader = null; }
-  if (writer) { try { await writer.releaseLock(); } catch {} writer = null; }
-  if (port) { try { await port.close(); } catch {} port = null; }
-  stopClock();
-  setUi(false);
-  log.m(I18N.t("log.disconnected"));
+function bindSessions() {
+  $("sess-rows").addEventListener("change", (e) => {
+    const id = e.target && e.target.dataset ? Number(e.target.dataset.id) : 0;
+    if (!id) return;
+    renameSession(id, e.target.value);
+    renderSessions();
+  });
+  ["cmp-a", "cmp-b", "cmp-axis"].forEach((id) => $(id).addEventListener("change", renderSessions));
 }
 
 /* ============================ UI ============================ */
@@ -419,10 +191,6 @@ function setUi(on) {
 }
 
 /* ============================ presets de config ============================ */
-/* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
-   depois do RESET. tests/app.smoke.mjs confere que os dois não divergem. */
-const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000, 5000, 5000);
-
 /* mode: null = preserva o eixo atual. holdoff em ms (a UI usa ms, o firmware µs). */
 const PRESETS = {
   fita:    { t0pull: "up", edge: "f", mode: "c", holdoff: 200 },
@@ -630,6 +398,7 @@ function bindPinoutZoom() {
 
 /* ============================ eventos UI ============================ */
 function bindUI() {
+  bindSessions();
   bindPinoutZoom();
   $("btn-connect").onclick = connect;
   $("btn-disconnect").onclick = disconnect;
@@ -659,7 +428,7 @@ function bindUI() {
     clearData();
     if (running) startedAt = Date.now();          /* segue medindo, a partir de zero */
     else { sessionCfg = null; elapsedFinal = 0; startedAt = 0; }
-    setUi(Boolean(port)); redraw();
+    setUi(Boolean(port)); renderSessions(); redraw();
   };
 
   // redraw em intervalos curtos para acompanhar tráfego alto
@@ -668,6 +437,7 @@ function bindUI() {
   // re-traduz conteúdo dinâmico ao trocar o idioma
   window.addEventListener("i18n:change", () => {
     cfgNote();
+    renderSessions();
     setUi(Boolean(port));
     if (!("serial" in navigator)) $("conn-hint").textContent = I18N.t("ws.notAvail");
   });
@@ -676,21 +446,10 @@ function bindUI() {
 /* ============================ export ============================ */
 const EXPORT_KINDS = ["txt", "csv", "md", "json"];
 
-function reportContext() {
-  return {
-    data: DATA,
-    counters: stCounters,
-    config: sessionCfg || readConfig(),
-    dev: devInfo,
-    elapsedMs: elapsedNow()
-  };
-}
-
 function exportReport(kind) {
   const out = Report.build(reportContext());
   const type = out.mime[kind];
   download(blob(out[kind], type), `${I18N.t("exp.csvName")}_${ts()}.${out.ext[kind]}`, type);
-  unsaved = false;
 }
 
 function readConfig() {
@@ -720,6 +479,7 @@ function redraw() {
   refreshStats();
   drawScatter();
   drawHistogram();
+  maybeRenderSessions();
   setUi(Boolean(port));
 }
 

@@ -80,8 +80,8 @@ bench*. This rig closes the loop:
 ┌─────────────┐   T0   ┌──────────────────┐  USB-CDC  ┌──────────┐
 │ physical/user│ ─────►│  Pico 2 (RP2350) │ ◄───────► │   web    │
 │  "translator"│        │  PIO 3×SM (FIFO) │  WebSerial│   app    │
-│  CH32V307    │ T1 ───►│  0xAA 20-byte    │ ────────► │ (this    │
-│  USB-HID 8kHz│        │  frames          │           │  repo)   │
+│  CH32V307    │ T1 ───►│  v2 packets      │ ────────► │ (this    │
+│  USB-HID 8kHz│        │  (COBS + CRC16)  │           │  repo)   │
 └─────────────┘        └──────────────────┘           └──────────┘
 ```
 
@@ -96,7 +96,9 @@ in [`docs/protocol.md`](docs/protocol.md).
 
 ```
 .
-├── index.html / app.js / i18n.js / style.css   → WebSerial app (root = GitHub Pages)
+├── index.html / style.css / i18n.js            → WebSerial app (root = GitHub Pages)
+├── session.js / serial.js / parser.js          → app: measurement state, serial port + commands, stream parser
+├── charts.js / app.js                          → app: charts, UI + init (classic scripts, no ES modules)
 ├── report.js                                  → report generator (txt / md / csv / json)
 ├── tests/                                     → node tests (+ gcc for the C modules)
 ├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
@@ -115,6 +117,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 - **WebSerial** to speak CDC at 115200&nbsp;8-N-1 with the meter.
 - **Multilingual UI (10 languages):** English · Português (BR) · Español · Français · Deutsch · Italiano · 中文 · 日本語 · 한국어 · Русский — auto-detected from your browser or the header selector.
 - Live scatter + histogram, real-time stats (avg / min-max / **median · p95 · p99** / std / timeouts / drops).
+- **Sessions:** every START keeps the previous measurement (samples, counters, confirmed config) in memory, up to 20. Name them (e.g. *Mouse A*, *Mouse B*) and compare two side by side — min / median / mean / p95 / p99 / max / std and the B − A difference. They live only while the page is open, so export what you want to keep; the report carries the session name.
 - **Human-readable reports** in `.txt`, `.md`, `.csv` and `.json` — see below.
 
 > ⚠️ WebSerial requires **Chrome or Edge (desktop)** and a secure context
@@ -171,9 +174,10 @@ the tests run in Node with no dependencies:
 ```bash
 node tests/report.test.mjs      # units, percentiles, locale, the 4 formats
 node tests/i18n.test.mjs        # key parity across the 10 languages, every key in use exists
-node tests/app.smoke.mjs        # app.js in a fake DOM: frames -> stats -> export, START/STOP/RESET
+node tests/app.smoke.mjs        # the app scripts in a fake DOM: frames -> stats -> export, START/STOP/RESET
 node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
 node tests/measure.test.mjs     # RP2350 T0->T1 pairing and CONF parsing, built with the host gcc
+node tests/proto.test.mjs       # RP2350 protocol v2 packets (COBS + CRC16), built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball
 ```
 
@@ -312,8 +316,11 @@ Pico 2 and it shows up as a serial port for the web app.
 
 Lines from host: `CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]`,
 `START`, `STOP`, `STAT`, `VERSION`, `RESET`. Device replies with `#`-prefixed
-text and fixed **20-byte binary frames** starting `0xAA` (measure / timeout /
-order / dropped). Spec: [`docs/protocol.md`](docs/protocol.md).
+text and **20-byte measurement frames** (measure / timeout / order / dropped),
+each one in a protocol-v2 packet (COBS + CRC16, `0x00`-terminated) so a lost
+byte costs one packet instead of the stream's alignment. The app needs Pico
+firmware **v2.0.0** or later and says so if it finds an older one.
+Spec: [`docs/protocol.md`](docs/protocol.md).
 
 Besides the holdoff, two rules keep a measurement from pairing the wrong
 edges (both default to 5&nbsp;ms, set them in the app, 0 turns them off):

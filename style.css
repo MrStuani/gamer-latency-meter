@@ -278,6 +278,18 @@ select, input {
   font: inherit;
 }
 
+/* sessões e comparação A x B */
+.table-wrap { overflow-x: auto; margin: 12px 0 14px; }
+.sess-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sess-table th, .sess-table td {
+  text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.sess-table thead th { color: var(--mut); font-weight: 600; font-size: 12px; }
+.sess-table td { font-variant-numeric: tabular-nums; }
+.sess-table .sess-name { margin-top: 0; min-width: 140px; padding: 3px 6px; }
+.sess-table .note { margin: 0; }
+.cmp-table tbody th { color: var(--mut); font-weight: 500; }
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
