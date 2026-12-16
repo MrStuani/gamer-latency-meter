@@ -18,7 +18,7 @@ edges with PIO state machines; a zero-dependency WebSerial web app
 > `ch32v307-usbhid-latency.hex`/`.bin` (v1.0.1+, flash with WCH-LinkE).
 
 <p align="center">
-  <img src="https://i.imgur.com/9iGAsh1.jpeg" alt="Full setup: CH32V307 + Pico 2 measuring the latency of a gaming mouse" width="700">
+  <img src="docs/img/setup.jpg" alt="Full setup: CH32V307 + Pico 2 measuring the latency of a gaming mouse" width="700">
   <br>
   <sub>Measurement rig: CH32V307 (translator) + Pico 2 (timestamper) + mouse under test</sub>
 </p>
@@ -96,12 +96,14 @@ in [`docs/protocol.md`](docs/protocol.md).
 .
 ├── index.html / app.js / i18n.js / style.css   → WebSerial app (root = GitHub Pages)
 ├── report.js                                  → report generator (txt / md / csv / json)
-├── tests/                                     → node tests, no dependencies
+├── tests/                                     → node tests (+ gcc for the HID parser)
+├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
 ├── firmware-ch32v307/                          → USB-HID 8kHz host → GPIO "translator"
 ├── firmware-rp2350/                            → Pico 2 edge-timestamper + protocol
 ├── LICENSE / NOTICE                            → MIT (first-party) + WCH carve-out
 └── docs/
-    └── protocol.md                             → protocol & architecture spec
+    ├── protocol.md                             → protocol & architecture spec
+    └── img/                                    → README photos and wiring diagram
 ```
 
 ## Web app
@@ -114,6 +116,11 @@ in [`docs/protocol.md`](docs/protocol.md).
 
 > ⚠️ WebSerial requires **Chrome or Edge (desktop)** and a secure context
 > (HTTPS or `localhost`). Mobile browsers won't work. A warning is shown in-app otherwise.
+
+**Hosting it on GitHub Pages:** the app is the repository root, so no build is
+needed. In the repository's *Settings → Pages*, pick *Deploy from a branch*,
+branch `main`, folder `/ (root)`. The site goes live at
+`https://<user>.github.io/<repo>/` within a few minutes.
 
 ## Latency report
 
@@ -159,22 +166,27 @@ The report generator is pure and lives in [`report.js`](report.js) (`Report.buil
 the tests run in Node with no dependencies:
 
 ```bash
-node tests/report.test.mjs    # 110 checks: units, percentiles, locale, 4 formats
-node tests/i18n.test.mjs      # 180 checks: key parity across the 10 languages
-node tests/app.smoke.mjs      # 56 checks: app.js in a fake DOM, frames -> export
+node tests/report.test.mjs      # units, percentiles, locale, the 4 formats
+node tests/i18n.test.mjs        # key parity across the 10 languages, every key in use exists
+node tests/app.smoke.mjs        # app.js in a fake DOM: frames -> stats -> export, START/STOP/RESET
+node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball
 ```
+
+The same tests, plus a build of the RP2350 firmware, run on every push and pull
+request (GitHub Actions, `.github/workflows/ci.yml`).
 
 ## Wiring (Pico 2)
 
 <p align="center">
-  <img src="https://i.imgur.com/8KiXe5A.jpeg" alt="Perfboard build: Pico 2 and CH32V307 connected with jumper wires" width="600">
+  <img src="docs/img/perfboard.jpg" alt="Perfboard build: Pico 2 and CH32V307 connected with jumper wires" width="600">
   <br>
   <sub>Perfboard build: Pico 2 (red) and CH32V307 (black)</sub>
 </p>
 <p align="center">
-  <img src="https://i.imgur.com/8Y5WN7X.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
+  <img src="docs/img/wiring.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
 </p>
+
 | Pico 2 pin | Signal | Connects to |
 |---|---|---|
 | `GP2` (pin 4) | `T0` — physical action (switch / photodiode+comparator) | your ground truth |
@@ -200,12 +212,26 @@ the mouse until you see the pulse train.
 
 ### CH32V307 translator (`firmware-ch32v307/`)
 
-RISC-V `rv32imac`, bare-metal USB-HS host (no RTOS). Requires the MounRiver
-RISC-V GCC toolchain (path set in `Makefile` / `build.ps1`):
+RISC-V `rv32imac`, bare-metal USB-HS host (no RTOS). Requires the WCH RISC-V
+GCC that ships with MounRiver Studio (`riscv-none-embed-gcc`; a stock RISC-V GCC
+does not know the `WCH-Interrupt-fast` interrupt attribute). Point
+`WCH_TOOLCHAIN` at its `RISC-V Embedded GCC` folder, or put its `bin` on the
+`PATH`:
 
 ```powershell
-.\build.ps1          # or: make
+$env:WCH_TOOLCHAIN = "C:\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC"
+.\build.ps1                         # or: .\build.ps1 -Toolchain "<folder>"
+make WCH_TOOLCHAIN="<folder>"       # same build with GNU make
 ```
+
+**In MounRiver Studio 2:** *File → Open Project* (or *Load Project*) and pick
+`firmware-ch32v307/` (it holds `.project`/`.cproject`). Build with the hammer;
+the output is `firmware-ch32v307/obj/ch32v307-usbhid-latency.hex`, and the
+download button flashes it through the WCH-LinkE. The project has the same
+sources, include paths and defines (`CH32V30x_D8C`, `CDC_PRINT`) as
+`build.ps1`, at `-O2`. It keeps the WCH template's code generation
+(`-march=rv32imacxw`, the WCH compressed-instruction extension), so its image
+is a few hundred bytes smaller than the script's but runs the same code.
 
 Outputs `ch32v307-usbhid-latency.hex` / `.bin`. Flash with the WCH-LinkE.
 `PA0` = click, `PA1` = motion pulse (100% hardware via TIM2, 1 µs timer
@@ -213,7 +239,8 @@ prescaler with the compare preload rising ~10&nbsp;µs after the ISR write).
 HID polling runs at **8&nbsp;kHz** (`bInterval=1` over microframes).
 
 > **Which chip exactly?** The firmware targets the **CH32V30x_D8C** line at
-> **144&nbsp;MHz** (`-DSYSCLK_FREQ=144000000`) — the same EVT support chain,
+> **144&nbsp;MHz** (`SYSCLK_FREQ_144MHz_HSE` in `src/system_ch32v30x.c`; the
+> boot log prints the real value as `Clk:`) — the same EVT support chain,
 > startup and peripheral set (USB-HS host, TIM2/TIM3, GPIO) is shared by the
 > **CH32V307** and the **CH32V305**, so either part works and the prebuilt
 > `.hex`/`.bin` runs on both. Variants only differ in flash/RAM size and
@@ -295,11 +322,13 @@ get trusted click/XY → report latency numbers on your own bench.
 
 ## License
 
-This project's own code — web app, RP2350 firmware, tests and docs — is
-[MIT](LICENSE) © 2026 MrStuani.
+This project's own code — web app, RP2350 firmware, the CH32V307 application
+(`firmware-ch32v307/src/main.c`, `src/hid_report_parser.*` and the build
+scripts), tests and docs — is [MIT](LICENSE) © 2026 MrStuani.
 
-The `firmware-ch32v307/EVT_Support/`, `USB_Host/` and `USB_Device/` trees are
-WCH's, redistributed unmodified from the official `CH32V307EVT.ZIP` so the
-firmware builds out of the box. **They are not covered by the MIT grant and
-carry no license from WCH** — see [NOTICE](NOTICE) for the details and for how
-to swap in your own copy.
+The rest of `firmware-ch32v307/` (`EVT_Support/`, `USB_Host/`, `USB_Device/`
+and the startup/interrupt files in `src/`) comes from WCH's official
+`CH32V307EVT.ZIP`. Most of it is unmodified; some files were adapted for this
+firmware. **None of it is covered by the MIT grant and WCH states no license
+for it.** [NOTICE](NOTICE) lists each file as unmodified or modified, with
+what changed.

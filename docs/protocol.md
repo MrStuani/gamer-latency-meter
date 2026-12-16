@@ -21,15 +21,18 @@
 
 ## Timebase (precisão)
 
-Cada SM PIO mantém um contador X de 32 bits (down counter). Todas as SMs
-recebem a **mesma base** a cada arme (`pull block`), o programa é idêntico em
-estrutura (2 ciclos/iteração) nas variantes rising/falling → os contadores
-permanecem em *lockstep*. Latência em contagens:
+Cada SM PIO mantém um contador X de 32 bits, decrescente e livre
+(`edge_ts.pio`). A cada `START`/`CONF`/`RESET` o firmware põe X = `0xFFFFFFFF`
+nas 3 SMs e as habilita juntas (`pio_enable_sm_mask_in_sync`). O laço gasta
+2 ciclos por contagem nas variantes rising/falling, e o tratador de borda
+compensa os próprios ciclos, então os contadores permanecem em *lockstep*.
+O firmware inverte o valor lido do FIFO (`~X`), o que dá uma contagem
+**crescente**; é ela que vai nos frames. Latência:
 
 ```
-lat_contagens = t0_ts − t1_ts          (t1 chegou depois → X menor)
-lat_ciclos    = lat_contagens × 2      (loop PIO = 2 ciclos)
-lat_ns        = lat_ciclos × 1e9 / f_clk
+lat_contagens = t1_ts − t0_ts          (mod 2^32; t1_ts/t0_ts já invertidos)
+lat_ciclos    = lat_contagens × 2      (laço PIO = 2 ciclos)
+lat_ns        = lat_ciclos × 1e9 / f_clk   (satura em 0xFFFFFFFF ≈ 4,29 s)
 ```
 
 | Parâmetro                    | Valor                     |
@@ -60,14 +63,14 @@ CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us>
     t0pull     f | up | down
     edge       r | f            (qual borda do T0 conta como "ação")
     mode       c | m            (eixo em teste: c=CLICK  m=MOTION)
-    holdoff_us µs (debounce negativo pós-medição, default 200000 = 200 ms)
+    holdoff_us µs (T0 ignorado até holdoff_us após o último T0 aceito, default 200000 = 200 ms)
     timeout_us µs (watchdog T0→T1,        default 100000)
 
-START          (rearma os SMs e inicia medição)
-STOP           (congela, limpa filas locais)
+START          (zera os contadores, rearma as SMs e inicia a medição)
+STOP           (desliga as SMs e descarta o T0 pendente)
 STAT           (status/contadores em texto, prefixo '#')
 VERSION        (versão do firmware)
-RESET          (volta à config default)
+RESET          (para, zera os contadores e volta à config default)
 ```
 
 Exemplos:
@@ -95,13 +98,15 @@ offset tamanho campo
 16     4      lat_ns (u32)
 ```
 
-- **MEASURE** — latência válida. `lat_ns = (t0_ts − t1_ts)×2 ciclos`.
-- **TIMEOUT** — T0 foi detectado e o T1 ativo não veio dentro de `timeout_us`
-  (watchdog); medição abortada, rearme após holdoff.
-- **ORDER** — T1 chegou *antes* do T0 correspondente (evento espúrio /
-  lockstep quebrado). Ignorar/logar.
-- **DROPPED** — novo T0 chegou antes do T1 do pass vigente; o par anterior foi
-  descartado (mantém o T0 mais recente). Sinal de eventos muito rápidos.
+- **MEASURE** — latência válida: `lat_ns` = `(t1_ts − t0_ts) × 2` ciclos, em ns.
+- **TIMEOUT** — T0 foi aceito e o T1 ativo não veio dentro de `timeout_us`
+  (watchdog, medido com `time_us_32()` no core 0); o T0 pendente é descartado.
+- **ORDER** — o timestamp do T1 é *anterior* ao do T0 pendente (diferença
+  ≥ 2^31 contagens): evento espúrio ou lockstep quebrado. Ignorar/logar.
+- **DROPPED** — um novo T0 foi aceito antes do T1 do anterior; o T0 antigo é
+  descartado e o novo passa a ser o pendente. Sinal de eventos muito rápidos.
+
+Um T1 do eixo ativo sem T0 pendente não gera frame: só incrementa `stray`.
 
 ## Comportamento do par (neutraliza crosstalk)
 
@@ -114,27 +119,53 @@ Em cada modo **apenas o T1 do eixo em teste** casa com o T0:
 
 Eventos do eixo inativo são drenados e não geram medição nem travam a FSM.
 
-## FSM
+## Pareamento (`on_t0` / `on_t1` em `firmware-rp2350/main.c`)
+
+Não há uma FSM explícita: o core 0 drena os FIFOs (T0 primeiro, depois o T1 do
+eixo ativo) e mantém um único T0 **pendente**.
 
 ```
-IDLE ─START─▶ HOLDOFF(expira) ─▶ (repouso T0?) ─▶ ARMED ─T0─▶ T0DET
-T0DET ─▶ T1_ativo ─▶ MEASURE ─▶ HOLDOFF ─▶ ...
-T0DET ─▶ timeout ─▶ TIMEOUT ─▶ HOLDOFF ─▶ ...
-T0DET ─▶ novo T0 ─▶ DROPPED (mantém T0 recente)
+parado ─START─▶ medindo
+T0  com t − último_T0_aceito < holdoff ─▶ ignorado (debounce)
+T0  aceito, sem pendente               ─▶ pendente = T0
+T0  aceito, com pendente               ─▶ DROPPED(pendente antigo); pendente = T0
+T1  sem pendente                       ─▶ stray++
+T1  com pendente, t1 antes de t0       ─▶ ORDER; pendente limpo
+T1  com pendente                       ─▶ MEASURE; pendente limpo
+pendente há mais de timeout_us         ─▶ TIMEOUT; pendente limpo
+STOP / RESET                           ─▶ parado; pendente limpo
 ```
 
-- **HOLDOFF**: debounce negativo; nenhum evento é aceito durante este período
-  (pulso de retorno do switch não vira nova medição).
-- **Repouso T0**: pós-holdoff, só rearma se o pino estiver no nível de repouso
-  (LOW para `edge=r`; HIGH para `edge=f`).
+- **Holdoff** conta a partir do último T0 **aceito**, não do fim da medição:
+  bordas de bounce do switch logo após a ação não viram novas medições.
+- **Ainda não implementado**: exigir que o T0 volte ao nível de repouso antes
+  de rearmar (o bounce ao *soltar* pode passar depois do holdoff) e exigir um
+  intervalo sem T1 antes de aceitar o T0 em movimento contínuo. Os dois estão
+  na Fase 4 do plano de melhorias, porque mudam a medição e precisam de bancada.
 
 ## Estatísticas expostas (`STAT`)
 
-`seq_total`, `click`, `motion`, `timeouts`, `ring_peak`, config ativa e clock.
+```
+#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> fifo_full=<n> ring_ovf=<n> hz=<clk_sys>
+```
+
+| Campo | Significado |
+|-------|-------------|
+| `run` | 1 = medindo (depois de `START`), 0 = parado |
+| `mode` | eixo em teste (`c` clique, `m` movimento) |
+| `ok` | frames MEASURE gerados |
+| `timeouts` / `drops` / `order` | frames TIMEOUT / DROPPED / ORDER gerados |
+| `stray` | T1 do eixo ativo sem T0 pendente (não geram frame) |
+| `fifo_full` | vezes em que o FIFO do T0 estava cheio ao ser lido (bordas podem ter se perdido) |
+| `ring_ovf` | frames descartados porque o anel core 0 → core 1 (512 frames) estava cheio |
+| `hz` | relógio real do sistema (`clock_get_hz(clk_sys)`) |
+
+Todos os contadores são zerados por `START` e `RESET`. O resto da configuração
+ativa (pull, borda, holdoff, timeout) vem no eco do `#ACK CONF`.
 
 ## Relatórios (lado web)
 
-O `STAT` éDiagnostics bruto; a camada web (`report.js`) é quem converte os
+O `STAT` é diagnóstico bruto; a camada web (`report.js`) é quem converte os
 frames em algo legível. Regras de conversão — o firmware **nunca** muda unidades:
 
 ```

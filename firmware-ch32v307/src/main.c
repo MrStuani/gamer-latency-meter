@@ -97,7 +97,6 @@ volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
 volatile uint8_t g_usb_err = 0;
 
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
-static uint8_t s_ep_toggle = 0;
 
 /* Setup requests: SetupGetDevDesc, SetupGetCfgDesc, SetupSetAddr, SetupSetConfig
    are already defined in ch32v30x_usbhs_host.h (guarded by DEF_USB_GEN_ENUM_CMD) */
