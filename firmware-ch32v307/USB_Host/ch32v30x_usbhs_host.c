@@ -667,18 +667,25 @@ uint8_t USBHSH_ClearEndpStall( uint8_t ep0_size, uint8_t endp_num )
  * @para    endp_num: Endpoint number
  *          pendp_tog: Endpoint toggle
  *          pbuf: Data Buffer
- *          plen: Data length
+ *          buf_len: size of pbuf; a longer packet is cut to this length
+ *          plen: Data length (bytes copied to pbuf)
  *
  * @return  The result of getting data.
  */
-uint8_t USBHSH_GetEndpData( uint8_t endp_num, uint8_t *pendp_tog, uint8_t *pbuf, uint16_t *plen )
+uint8_t USBHSH_GetEndpData( uint8_t endp_num, uint8_t *pendp_tog, uint8_t *pbuf, uint16_t buf_len, uint16_t *plen )
 {
     uint8_t  s;
     
     s = USBHSH_Transact( ( USB_PID_IN << 4 ) | endp_num, *pendp_tog, 0 );
     if( s == ERR_SUCCESS )
     {
+        /* RX_LEN is bounded by HOST_RX_MAX_LEN today, but the caller's buffer
+           size is what really limits the copy. */
         *plen = USBHSH->RX_LEN;
+        if( *plen > buf_len )
+        {
+            *plen = buf_len;
+        }
         memcpy( pbuf, USBHS_RX_Buf, *plen );
         *pendp_tog ^= USBHS_UH_R_TOG_DATA1;
     }

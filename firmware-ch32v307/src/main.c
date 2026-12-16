@@ -210,7 +210,7 @@ void TIM3_IRQHandler(void)
     uint8_t s = USBHSH_GetEndpData(
         Ctl.Interface[0].InEndpAddr[0],
         &Ctl.Interface[0].InEndpTog[0],
-        s_hid_buf, &len);
+        s_hid_buf, sizeof(s_hid_buf), &len);
 
     if (s == ERR_SUCCESS)
     {
