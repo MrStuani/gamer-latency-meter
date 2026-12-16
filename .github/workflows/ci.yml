@@ -39,6 +39,9 @@ jobs:
       - name: Pareamento e CONF do RP2350 (gcc do runner)
         run: node tests/measure.test.mjs
 
+      - name: Protocolo v2 do RP2350 (gcc do runner)
+        run: node tests/proto.test.mjs
+
   rp2350:
     name: Firmware RP2350
     runs-on: ubuntu-latest

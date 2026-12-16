@@ -176,6 +176,7 @@ node tests/i18n.test.mjs        # key parity across the 10 languages, every key 
 node tests/app.smoke.mjs        # the app scripts in a fake DOM: frames -> stats -> export, START/STOP/RESET
 node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
 node tests/measure.test.mjs     # RP2350 T0->T1 pairing and CONF parsing, built with the host gcc
+node tests/proto.test.mjs       # RP2350 protocol v2 packets (COBS + CRC16), built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball
 ```
 
