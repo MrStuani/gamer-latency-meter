@@ -73,6 +73,8 @@ I18N_STRINGS.en = {
   "cfg.preset.note.gx": "The click changes the mouse level: rising edge with T0 floating.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "T0 rest before re-arm (ms)",
+  "cfg.quiet.label": "T1 quiet before T0 (ms)",
   "cfg.apply": "Apply config",
   "cfg.noteDefault": "Free combinations: any T0 pull × edge × axis. A warning will appear here when the combination is unusual.",
 
@@ -213,6 +215,8 @@ I18N_STRINGS.pt = {
   "cfg.preset.note.gx": "O clique altera o nível do mouse: borda de subida com o T0 flutuante.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "Repouso do T0 antes de rearmar (ms)",
+  "cfg.quiet.label": "Silêncio de T1 antes do T0 (ms)",
   "cfg.apply": "Aplicar config",
   "cfg.noteDefault": "Combinações livres: qualquer T0 pull × borda × eixo. Aviso quando a combinação for incomum será mostrado aqui.",
 
@@ -353,6 +357,8 @@ I18N_STRINGS.es = {
   "cfg.preset.note.gx": "El clic cambia el nivel del ratón: borde de subida con T0 flotante.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "Reposo de T0 antes de rearmar (ms)",
+  "cfg.quiet.label": "Silencio de T1 antes de T0 (ms)",
   "cfg.apply": "Aplicar config",
   "cfg.noteDefault": "Combinaciones libres: cualquier pull de T0 × borde × eje. Aquí se avisará si la combinación es inusual.",
 
@@ -493,6 +499,8 @@ I18N_STRINGS.fr = {
   "cfg.preset.note.gx": "Le clic change le niveau de la souris : front montant avec T0 flottant.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "Repos de T0 avant réarmement (ms)",
+  "cfg.quiet.label": "Silence de T1 avant T0 (ms)",
   "cfg.apply": "Appliquer la config",
   "cfg.noteDefault": "Combinaisons libres : tout pull de T0 × front × axe. Un avertissement s'affichera ici si la combinaison est inhabituelle.",
 
@@ -633,6 +641,8 @@ I18N_STRINGS.de = {
   "cfg.preset.note.gx": "Der Klick ändert den Pegel der Maus: steigende Flanke mit fliegendem T0.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / Watchdog (µs)",
+  "cfg.rest.label": "T0-Ruhe vor erneutem Scharfschalten (ms)",
+  "cfg.quiet.label": "T1-Pause vor T0 (ms)",
   "cfg.apply": "Konfig anwenden",
   "cfg.noteDefault": "Freie Kombinationen: beliebiger T0-Pull × Flanke × Achse. Eine Warnung erscheint hier bei ungewöhnlichen Kombinationen.",
 
@@ -773,6 +783,8 @@ I18N_STRINGS.it = {
   "cfg.preset.note.gx": "Il click cambia il livello del mouse: fronte di salita con T0 flottante.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "Riposo di T0 prima del riarmo (ms)",
+  "cfg.quiet.label": "Silenzio di T1 prima di T0 (ms)",
   "cfg.apply": "Applica config",
   "cfg.noteDefault": "Combinazioni libere: qualsiasi pull di T0 × fronte × asse. Un avviso apparirà qui se la combinazione è inusuale.",
 
@@ -913,6 +925,8 @@ I18N_STRINGS.zh = {
   "cfg.preset.note.gx": "点击会改变鼠标的电平：T0 浮空、上升沿。",
   "cfg.holdoff.label": "保持时间（ms）",
   "cfg.timeout.label": "超时 / 看门狗（µs）",
+  "cfg.rest.label": "T0 重新待命前的静止时间（ms）",
+  "cfg.quiet.label": "T0 之前 T1 的静默时间（ms）",
   "cfg.apply": "应用配置",
   "cfg.noteDefault": "自由组合：任意 T0 上/下拉 × 边沿 × 轴。若组合特殊，此处会显示提示。",
 
@@ -1053,6 +1067,8 @@ I18N_STRINGS.ja = {
   "cfg.preset.note.gx": "クリックでマウスのレベルが変わる：T0 フロート、立ち上がりエッジ。",
   "cfg.holdoff.label": "ホールドオフ（ms）",
   "cfg.timeout.label": "タイムアウト / ウォッチドッグ（µs）",
+  "cfg.rest.label": "再待機前の T0 静止時間（ms）",
+  "cfg.quiet.label": "T0 前の T1 無信号時間（ms）",
   "cfg.apply": "設定を適用",
   "cfg.noteDefault": "自由な組み合わせ：任意の T0 プル × エッジ × 軸。特殊な組み合わせの場合はここに警告が表示されます。",
 
@@ -1193,6 +1209,8 @@ I18N_STRINGS.ko = {
   "cfg.preset.note.gx": "클릭이 마우스 레벨을 바꿉니다: T0 플로팅, 상승 엣지.",
   "cfg.holdoff.label": "홀드오프 (ms)",
   "cfg.timeout.label": "타임아웃 / 워치독 (µs)",
+  "cfg.rest.label": "재대기 전 T0 정지 시간 (ms)",
+  "cfg.quiet.label": "T0 이전 T1 무신호 시간 (ms)",
   "cfg.apply": "설정 적용",
   "cfg.noteDefault": "자유 조합: 임의 T0 풀 × 엣지 × 축. 비정상적인 조합이면 여기에 경고가 표시됩니다.",
 
@@ -1333,6 +1351,8 @@ I18N_STRINGS.ru = {
   "cfg.preset.note.gx": "Клик меняет уровень мыши: нарастающий фронт при плавающем T0.",
   "cfg.holdoff.label": "Holdoff (ms)",
   "cfg.timeout.label": "Timeout / watchdog (µs)",
+  "cfg.rest.label": "Покой T0 перед повторным взводом (ms)",
+  "cfg.quiet.label": "Тишина T1 перед T0 (ms)",
   "cfg.apply": "Применить конфиг",
   "cfg.noteDefault": "Свободные комбинации: любая подтяжка T0 × фронт × ось. Предупреждение о необычной комбинации появится здесь.",
 

@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v1.0.1
+ * medidor-rp2350 v1.1.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (app.js).
  *
  * Pinos (troque nos #defines):
@@ -11,8 +11,11 @@
  * Arquitetura:
  *   PIO0: 3 SMs (uma por canal) iniciadas em sincronia, cada uma com contador
  *         decrescente livre -> timestamps na mesma base de tempo (ver edge_ts.pio).
- *   Core 0: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED.
- *   Core 1: USB CDC (stdio_usb), parser de comandos, envia frames binarios e linhas '#'.
+ *   Core 0: USB CDC (stdio_usb), parser de comandos, envia frames binarios e linhas '#'.
+ *           O pico-sdk exige iniciar o stdio_usb no core do alarm pool padrao (o 0),
+ *           e as interrupcoes do USB ficam nesse core.
+ *   Core 1: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c),
+ *           sem interrupcao do USB no caminho.
  *
  * Frame binario (20 bytes, little-endian) — o que o app.js espera:
  *   [0]=0xAA [1]=tipo (0 amostra, 1 timeout, 2 order, 3 dropped) [2]=modo (0 click, 1 motion)
@@ -32,8 +35,9 @@
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
 #include "edge_ts.pio.h"
+#include "measure.h"
 
-#define FW_VERSION      "medidor-rp2350 v1.0.1"
+#define FW_VERSION      "medidor-rp2350 v1.1.0"
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
@@ -44,40 +48,25 @@
 #define RING_N          512    /* frames; potencia de 2 */
 
 enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2 };
-enum { PULL_FLOAT, PULL_UP, PULL_DOWN };
 enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 4, CMD_RESET = 8 };
-enum { FT_SAMPLE = 0, FT_TIMEOUT = 1, FT_ORDER = 2, FT_DROPPED = 3 };
 
-typedef struct {
-    uint8_t  t0pull;
-    bool     t0_rising;
-    uint8_t  mode;             /* 0 = click, 1 = motion */
-    uint32_t holdoff_us;
-    uint32_t timeout_us;
-} cfg_t;
-
-/* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
-   FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
-#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000 }
 static const cfg_t CFG_DEFAULT = CFG_DEFAULT_INIT;
 
-/* ---------------- estado (core 0 dono; core 1 so le stats) ---------------- */
+/* ---------------- estado (core 1 dono; core 0 so le stats) ---------------- */
 static PIO  pio = pio0;
 static uint off_rise, off_fall;
 
 static cfg_t cfg = CFG_DEFAULT_INIT;
-static cfg_t cfg_new;                          /* escrito pelo core 1 */
+static cfg_t cfg_new;                          /* escrito pelo core 0 */
 static volatile uint32_t g_cmd;
 static volatile bool     g_running;
 
-static uint32_t holdoff_ticks, hz_sys;
+static uint32_t hz_sys;
+static pair_t   P;                             /* pareamento + contadores (measure.c) */
 
-static bool     pend, have_last;
-static uint32_t pend_t0, pend_seq, pend_us, last_t0;
+static volatile uint32_t st_fifo_full, st_ring_ovf;
 
-static volatile uint32_t st_seq, st_ok, st_to, st_drop, st_order, st_stray, st_fifo_full, st_ring_ovf;
-
-/* ---------------- ring core0 -> core1 ---------------- */
+/* ---------------- ring core1 -> core0 ---------------- */
 static uint8_t ring[RING_N][FRAME_LEN];
 static volatile uint32_t ring_wr, ring_rd;
 
@@ -94,17 +83,16 @@ static void frame_put(uint8_t type, uint8_t mode, uint32_t seq, uint32_t t0, uin
     ring_wr = w + 1;
 }
 
+static void emit(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
+    frame_put(type, cfg.mode, seq, t0, t1, lat);
+}
+
 /* ---------------- hardware ---------------- */
 static const uint sm_pin[3] = { PIN_T0, PIN_T1_CLICK, PIN_T1_MOTION };
 
 static void update_timing(void) {
     hz_sys = clock_get_hz(clk_sys);
-    holdoff_ticks = (uint32_t)((uint64_t)cfg.holdoff_us * hz_sys / 2000000ull);   /* 1 tick = 2 ciclos */
-}
-
-static inline uint32_t ticks_to_ns(uint32_t dt) {
-    uint64_t ns = (uint64_t)dt * 2000000000ull / hz_sys;
-    return ns > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)ns;
+    pair_config(&P, &cfg, hz_sys);
 }
 
 static void sm_setup(uint sm, uint pin, bool rising) {
@@ -138,31 +126,14 @@ static void hw_restart(bool enable) {
     sm_setup(SM_CLK, PIN_T1_CLICK,  T1_RISING);
     sm_setup(SM_MOT, PIN_T1_MOTION, T1_RISING);
 
-    pend = false; have_last = false;
+    pair_restart(&P);
     if (enable) pio_enable_sm_mask_in_sync(pio, 0x7);    /* mesma base de tempo nas 3 SMs */
 }
 
-/* ---------------- pareamento (core 0) ---------------- */
-static void on_t0(uint32_t t) {
-    if (have_last && (uint32_t)(t - last_t0) < holdoff_ticks) return;   /* debounce */
-    if (pend) { frame_put(FT_DROPPED, cfg.mode, pend_seq, pend_t0, 0, 0); st_drop++; }
-    last_t0 = t; have_last = true;
-    pend = true; pend_t0 = t; pend_seq = ++st_seq; pend_us = time_us_32();
-}
-
-static void on_t1(uint32_t t) {
-    if (!pend) { st_stray++; return; }
-    uint32_t dt = t - pend_t0;
-    pend = false;
-    if (dt >= 0x80000000u) {                                            /* T1 antes de T0 */
-        frame_put(FT_ORDER, cfg.mode, pend_seq, pend_t0, t, 0); st_order++; return;
-    }
-    frame_put(FT_SAMPLE, cfg.mode, pend_seq, pend_t0, t, ticks_to_ns(dt));
-    st_ok++;
-}
-
+/* ---------------- core 1 ---------------- */
 static void clear_stats(void) {
-    st_seq = st_ok = st_to = st_drop = st_order = st_stray = st_fifo_full = st_ring_ovf = 0;
+    pair_clear_stats(&P);
+    st_fifo_full = st_ring_ovf = 0;
 }
 
 static void handle_cmds(uint32_t c) {
@@ -174,14 +145,14 @@ static void handle_cmds(uint32_t c) {
         cfg = cfg_new; update_timing(); hw_restart(g_running);
     }
     if (c & CMD_STOP) {
-        g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pend = false;
+        g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
     }
     if (c & CMD_START) {
         clear_stats(); update_timing(); hw_restart(true); g_running = true;
     }
 }
 
-static void core0_loop(void) {
+static void measure_loop(void) {
     gpio_init(PICO_DEFAULT_LED_PIN); gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
     uint32_t next_blink = 0;
     for (;;) {
@@ -196,18 +167,15 @@ static void core0_loop(void) {
         uint off  = cfg.mode ? SM_CLK : SM_MOT;
 
         if (pio_sm_is_rx_fifo_full(pio, SM_T0)) st_fifo_full++;
-        while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  on_t0(~pio_sm_get(pio, SM_T0));   /* T0 primeiro */
-        while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   on_t1(~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
-        while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);       /* eixo nao testado */
+        while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  pair_t0(&P, ~pio_sm_get(pio, SM_T0), time_us_32());   /* T0 primeiro */
+        while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(&P, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
+        while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);             /* eixo nao testado */
 
-        if (pend && (uint32_t)(time_us_32() - pend_us) > cfg.timeout_us) {
-            frame_put(FT_TIMEOUT, cfg.mode, pend_seq, pend_t0, 0, 0);
-            st_to++; pend = false;
-        }
+        pair_poll(&P, time_us_32(), gpio_get(PIN_T0) == cfg.t0_rising);   /* depois dos FIFOs */
     }
 }
 
-/* ---------------- USB / protocolo (core 1) ---------------- */
+/* ---------------- USB / protocolo (core 0) ---------------- */
 static void usb_write(const void *p, int n) {
     if (n > 0 && stdio_usb_connected()) stdio_usb.out_chars((const char *)p, n);   /* binario, sem CRLF */
 }
@@ -222,10 +190,10 @@ static void reply(const char *fmt, ...) {
 }
 
 static void send_stat(void) {
-    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu fifo_full=%lu ring_ovf=%lu hz=%lu\n",
+    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu hz=%lu\n",
           g_running, cfg.mode ? 'm' : 'c',
-          (unsigned long)st_ok, (unsigned long)st_to, (unsigned long)st_drop, (unsigned long)st_order,
-          (unsigned long)st_stray, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
+          (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
+          (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
           (unsigned long)hz_sys);
 }
 
@@ -236,19 +204,15 @@ static void handle_line(char *s) {
     else if (!strcmp(s, "STOP"))    { __atomic_fetch_or(&g_cmd, CMD_STOP,  __ATOMIC_RELEASE); reply("#ACK STOP\n"); }
     else if (!strcmp(s, "RESET"))   { __atomic_fetch_or(&g_cmd, CMD_RESET, __ATOMIC_RELEASE); reply("#ACK RESET\n"); }
     else if (!strncmp(s, "CONF ", 5)) {
-        char pull[8], e, m; unsigned ho, to;
-        if (sscanf(s + 5, "%7s %c %c %u %u", pull, &e, &m, &ho, &to) != 5) { reply("#ERR CONF sintaxe\n"); return; }
-        uint8_t p;
-        if      (!strcmp(pull, "f"))    p = PULL_FLOAT;
-        else if (!strcmp(pull, "up"))   p = PULL_UP;
-        else if (!strcmp(pull, "down")) p = PULL_DOWN;
-        else { reply("#ERR CONF pull\n"); return; }
-        if ((e != 'r' && e != 'f') || (m != 'c' && m != 'm') || ho > 1000000u || to < 100u || to > 50000000u) {
-            reply("#ERR CONF faixa\n"); return;
-        }
-        cfg_new = (cfg_t){ p, e == 'r', m == 'm', ho, to };
+        static const char *const err[] = { "", "sintaxe", "pull", "faixa" };
+        cfg_t c;
+        int r = conf_parse(s + 5, &c);
+        if (r != CONF_OK) { reply("#ERR CONF %s\n", err[r]); return; }
+        char echo[80];
+        conf_echo(echo, sizeof echo, &c);
+        cfg_new = c;
         __atomic_fetch_or(&g_cmd, CMD_CONF, __ATOMIC_RELEASE);
-        reply("#ACK CONF %s %c %c %u %u\n", pull, e, m, ho, to);
+        reply("#ACK CONF %s\n", echo);
     }
     else reply("#ERR comando desconhecido\n");
 }
@@ -266,7 +230,7 @@ static void drain_frames(void) {
     usb_write(out, n * FRAME_LEN);
 }
 
-static void core1_main(void) {
+static void usb_loop(void) {
     char line[96]; unsigned len = 0;
     for (;;) {
         char rx[64];
@@ -284,11 +248,12 @@ static void core1_main(void) {
 
 /* ---------------- main ---------------- */
 int main(void) {
-    stdio_init_all();                                        /* USB CDC no core 0 (padrao do SDK) */
+    stdio_init_all();                                        /* USB CDC: precisa ser no core 0 */
+    P.emit = emit;
     off_rise = pio_add_program(pio, &edge_rise_program);
     off_fall = pio_add_program(pio, &edge_fall_program);
     update_timing();
     hw_restart(false);                                       /* pronto, parado, aguardando START */
-    multicore_launch_core1(core1_main);
-    core0_loop();
+    multicore_launch_core1(measure_loop);                    /* pareamento no core 1 */
+    usb_loop();
 }

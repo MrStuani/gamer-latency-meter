@@ -1,0 +1,75 @@
+/*
+ * medidor-rp2350 — pareamento T0 -> T1 e parser do CONF.
+ *
+ * Codigo puro, sem pico-sdk: o main.c chama estas funcoes no core 1 (e no
+ * core 0, para o CONF) e os testes (tests/measure.test.c) compilam no PC.
+ * Timestamps t em contagens crescentes do PIO (1 contagem = 2 ciclos de clk_sys);
+ * now_us em microssegundos (time_us_32()).
+ */
+#ifndef MEASURE_H
+#define MEASURE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { PULL_FLOAT, PULL_UP, PULL_DOWN };
+enum { FT_SAMPLE = 0, FT_TIMEOUT = 1, FT_ORDER = 2, FT_DROPPED = 3 };
+
+typedef struct {
+    uint8_t  t0pull;
+    bool     t0_rising;
+    uint8_t  mode;             /* 0 = click, 1 = motion */
+    uint32_t holdoff_us;
+    uint32_t timeout_us;
+    uint32_t rest_us;          /* T0 em repouso por rest_us antes de rearmar (0 = desliga) */
+    uint32_t quiet_us;         /* nenhum T1 do eixo por quiet_us antes do T0 (0 = desliga) */
+} cfg_t;
+
+/* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
+   FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
+#define CFG_REST_DEFAULT_US   5000u
+#define CFG_QUIET_DEFAULT_US  5000u
+#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000, 5000, 5000 }
+
+#define CONF_HOLDOFF_MAX_US  1000000u
+#define CONF_TIMEOUT_MIN_US  100u
+#define CONF_TIMEOUT_MAX_US  4000000u     /* lat_ns e u32: satura em 4,29 s */
+#define CONF_REST_MAX_US     1000000u
+#define CONF_QUIET_MAX_US    1000000u
+
+enum { CONF_OK = 0, CONF_ERR_SYNTAX, CONF_ERR_PULL, CONF_ERR_RANGE };
+
+/* args = o que vem depois de "CONF ":
+     <pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
+   Sem os dois ultimos, rest/quiet ficam no padrao. Devolve CONF_OK e preenche *out. */
+int  conf_parse(const char *args, cfg_t *out);
+/* Eco do #ACK CONF, sempre com os 7 campos: "f r c 200000 100000 5000 5000". */
+void conf_echo(char *buf, size_t n, const cfg_t *c);
+
+typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat_ns);
+
+typedef struct {
+    frame_fn emit;
+    uint32_t hz, holdoff_ticks, timeout_us, rest_us, quiet_ticks;
+    bool     pend, have_last, have_t1;
+    uint32_t pend_t0, pend_seq, pend_us, last_t0, last_t1;
+    bool     rest_token, rest_valid;   /* repouso: token = T0 pode rearmar */
+    uint32_t rest_start;
+    /* lidos pelo core 0 no STAT */
+    volatile uint32_t seq, ok, to, drop, order, stray, bounce;
+} pair_t;
+
+uint32_t ticks_to_ns(uint32_t dt, uint32_t hz);
+
+void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys);
+void pair_restart(pair_t *p);       /* SMs rearmadas: esquece o pendente e o ultimo T0 */
+void pair_stop(pair_t *p);          /* descarta o pendente */
+void pair_clear_stats(pair_t *p);
+void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
+void pair_t1(pair_t *p, uint32_t t);
+/* Chamar a cada volta do core 1, DEPOIS de drenar os FIFOs, com o nivel atual
+   do pino T0 (t0_active = esta no nivel da acao). */
+void pair_poll(pair_t *p, uint32_t now_us, bool t0_active);
+
+#endif

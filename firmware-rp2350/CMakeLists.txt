@@ -13,7 +13,7 @@ add_compile_definitions(PICO_STDIO_USB_STDOUT_TIMEOUT_US=20000)
 
 pico_sdk_init()
 
-add_executable(medidor main.c)
+add_executable(medidor main.c measure.c)
 pico_generate_pio_header(medidor ${CMAKE_CURRENT_LIST_DIR}/edge_ts.pio)
 
 target_link_libraries(medidor
