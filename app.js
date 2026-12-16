@@ -250,19 +250,26 @@ async function command(line, cmd) {
   return reply;
 }
 
-/* Configuração no formato de readConfig(), a partir dos valores do firmware. */
-function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us) {
-  return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us };
+/* Configuração no formato de readConfig(), a partir dos valores do firmware.
+   rest/quiet null = firmware antigo, que não informa esses campos. */
+function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us, rest_us = null, quiet_us = null) {
+  const ms = (us) => (us === null ? null : us / 1000);
+  return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us,
+           rest_ms: ms(rest_us), rest_us, quiet_ms: ms(quiet_us), quiet_us };
 }
 
-/* "#ACK CONF up f c 200000 100000" -> configuração confirmada. */
+/* "#ACK CONF up f c 200000 100000 5000 5000" -> configuração confirmada.
+   O firmware até a v1.0.1 ecoa só os 5 primeiros campos. */
 function parseAckConf(t) {
-  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)/.exec(t);
-  return m ? cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5])) : null;
+  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
+  if (!m) return null;
+  const opt = (v) => (v === undefined ? null : Number(v));
+  return cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5]), opt(m[6]), opt(m[7]));
 }
 
 const confLine = () =>
-  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${timeoutUs()}`;
+  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${timeoutUs()}` +
+  ` ${msFieldUs("cfg-rest")} ${msFieldUs("cfg-quiet")}`;
 
 async function applyConf() {
   const cfg = parseAckConf(await command(confLine(), "CONF"));
@@ -414,7 +421,7 @@ function setUi(on) {
 /* ============================ presets de config ============================ */
 /* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
    depois do RESET. tests/app.smoke.mjs confere que os dois não divergem. */
-const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000);
+const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000, 5000, 5000);
 
 /* mode: null = preserva o eixo atual. holdoff em ms (a UI usa ms, o firmware µs). */
 const PRESETS = {
@@ -425,6 +432,8 @@ const PRESETS = {
 
 const holdoffMs = () => Math.min(1000, Math.max(0, Number($("cfg-holdoff").value) || 0));
 const holdoffUs = () => Math.min(1000000, Math.round(holdoffMs() * 1000));
+/* Repouso do T0 e silêncio de T1: ms na tela, 0..1000; µs no CONF. */
+const msFieldUs = (id) => Math.round(Math.min(1000, Math.max(0, Number($(id).value) || 0)) * 1000);
 
 function applyPreset(key) {
   const p = PRESETS[key];
@@ -470,6 +479,8 @@ async function resetDevice() {
   $("cfg-mode").value = FW_DEFAULT.mode;
   $("cfg-holdoff").value = FW_DEFAULT.holdoff_ms;
   $("cfg-timeout").value = FW_DEFAULT.timeout_us;
+  $("cfg-rest").value = FW_DEFAULT.rest_ms;
+  $("cfg-quiet").value = FW_DEFAULT.quiet_ms;
   deviceCfg = FW_DEFAULT;
   cfgNote();
   log.m(I18N.t("log.resetDone"));
@@ -686,7 +697,9 @@ function readConfig() {
   return {
     t0pull: $("cfg-t0pull").value, edge: $("cfg-edge").value,
     mode: $("cfg-mode").value, holdoff_ms: holdoffMs(), holdoff_us: holdoffUs(),
-    timeout_us: timeoutUs()
+    timeout_us: timeoutUs(),
+    rest_ms: msFieldUs("cfg-rest") / 1000, rest_us: msFieldUs("cfg-rest"),
+    quiet_ms: msFieldUs("cfg-quiet") / 1000, quiet_us: msFieldUs("cfg-quiet")
   };
 }
 

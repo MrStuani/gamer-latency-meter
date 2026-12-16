@@ -14,7 +14,7 @@ const cache = new Map();
 const nullIds = new Set();
 const VALUES = {
   "cfg-mode": "c", "cfg-t0pull": "up", "cfg-edge": "f",
-  "cfg-holdoff": "200", "cfg-timeout": "100000"
+  "cfg-holdoff": "200", "cfg-timeout": "100000", "cfg-rest": "5", "cfg-quiet": "5"
 };
 
 const drawn = [];                       /* texto escrito no canvas (fillText) */
@@ -245,9 +245,9 @@ confirmAnswer = true;
 VALUES["cfg-holdoff"] = "150";
 let p = click("btn-start");
 await tick();
-ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000", sent);
+ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000 5000 5000", sent);
 ok("START espera o ACK do CONF", sent.length === 1, sent);
-feed("#ACK CONF up f c 150000 100000");
+feed("#ACK CONF up f c 150000 100000 5000 5000");
 await tick();
 ok("START so depois do ACK CONF", sent[1] === "START", sent);
 ok("START limpa a medicao anterior", get("DATA.click.length") === 0 && get("stCounters").total === 0);
@@ -289,13 +289,37 @@ await p;
 const dcfg = get("deviceCfg");
 ok("Aplicar guarda o eco do ACK", dcfg.t0pull === "f" && dcfg.edge === "r" && dcfg.mode === "m" &&
    dcfg.holdoff_us === 3000 && dcfg.timeout_us === 200000, dcfg);
+ok("ACK de 5 campos (firmware antigo): repouso e silencio desconhecidos",
+   dcfg.rest_us === null && dcfg.quiet_us === null, dcfg);
+
+/* ---------- repouso do T0 e silencio de T1 (ms na tela, µs no CONF) ---------- */
+sent.length = 0;
+VALUES["cfg-rest"] = "0"; VALUES["cfg-quiet"] = "2.5";
+p = click("btn-apply");
+await tick();
+ok("CONF leva repouso e silencio em µs", sent[0] === "CONF up f c 200000 100000 0 2500", sent);
+feed("#ACK CONF up f c 200000 100000 0 2500");
+await p;
+const qcfg = get("deviceCfg");
+ok("ACK de 7 campos guarda repouso e silencio", qcfg.rest_us === 0 && qcfg.rest_ms === 0 &&
+   qcfg.quiet_us === 2500 && qcfg.quiet_ms === 2.5, qcfg);
+const qrep = get("Report.build")({ data: { click: [], motion: [] }, counters: {}, config: qcfg, dev: {}, elapsedMs: 0 });
+ok("relatorio mostra repouso e silencio", qrep.txt.includes(get("I18N.t")("cfg.quiet.label")) &&
+   qrep.txt.includes(get("I18N.t")("cfg.rest.label")), qrep.txt.split("\n").slice(0, 20));
+ok("JSON leva repouso e silencio", JSON.parse(qrep.json).config.rest_us === 0 &&
+   JSON.parse(qrep.json).config.quiet_us === 2500, JSON.parse(qrep.json).config);
+VALUES["cfg-rest"] = "5000"; VALUES["cfg-quiet"] = "-3";
+ok("repouso e silencio limitados a 0..1000 ms", get("confLine()").endsWith(" 1000000 0"), get("confLine()"));
+VALUES["cfg-rest"] = "5"; VALUES["cfg-quiet"] = "5";
+ok("campos de repouso e silencio na tela", /id="cfg-rest"[^>]*max="1000"/.test(src("index.html")) &&
+   /id="cfg-quiet"[^>]*max="1000"/.test(src("index.html")));
 
 /* ---------- timeout limitado a 4 s (lat_ns u32 satura em 4,29 s) ---------- */
 sent.length = 0;
 VALUES["cfg-timeout"] = "50000000";
 p = click("btn-apply");
 await tick();
-ok("timeout acima de 4 s vai como 4 s", sent[0] === "CONF up f c 200000 4000000", sent);
+ok("timeout acima de 4 s vai como 4 s", sent[0] === "CONF up f c 200000 4000000 5000 5000", sent);
 feed("#ACK CONF up f c 200000 4000000");
 await p;
 ok("readConfig limita o timeout", get("readConfig()").timeout_us === 4000000, get("readConfig()"));
@@ -330,24 +354,25 @@ get("refreshStats")();
 ok("frame atrasado nao zera a duracao", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));
 
 /* ---------- RESET: tela e dispositivo terminam com a mesma configuracao ---------- */
-for (const id of ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"]) delete VALUES[id];
+for (const id of ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout", "cfg-rest", "cfg-quiet"]) delete VALUES[id];
 const setCfg = (v) => Object.entries(v).forEach(([id, x]) => { cache.get(id).value = x; });
-const cfgNow = () => ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"].map((id) => String(cache.get(id).value));
-setCfg({ "cfg-t0pull": "up", "cfg-edge": "f", "cfg-mode": "m", "cfg-holdoff": "50", "cfg-timeout": "5000" });
+const cfgNow = () => ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout", "cfg-rest", "cfg-quiet"].map((id) => String(cache.get(id).value));
+setCfg({ "cfg-t0pull": "up", "cfg-edge": "f", "cfg-mode": "m", "cfg-holdoff": "50", "cfg-timeout": "5000",
+         "cfg-rest": "1", "cfg-quiet": "2" });
 await startOk();
 get("startedAt -= 3000");
 sent.length = 0;
 p = click("btn-reset");
 await tick();
 ok("RESET envia RESET", sent[0] === "RESET", sent);
-ok("RESET espera o ACK antes de mexer na tela", cfgNow().join(" ") === "up f m 50 5000", cfgNow());
+ok("RESET espera o ACK antes de mexer na tela", cfgNow().join(" ") === "up f m 50 5000 1 2", cfgNow());
 feed("#ACK RESET");
 await p;
-ok("RESET poe o padrao do firmware na tela", cfgNow().join(" ") === "f r c 200 100000", cfgNow());
+ok("RESET poe o padrao do firmware na tela", cfgNow().join(" ") === "f r c 200 100000 5 5", cfgNow());
 ok("RESET reconhece o preset", String(cache.get("cfg-preset").value) === "gx", cache.get("cfg-preset").value);
 const rdev = get("deviceCfg");
 ok("RESET atualiza a config do dispositivo", rdev.t0pull === "f" && rdev.edge === "r" && rdev.mode === "c" &&
-   rdev.holdoff_us === 200000 && rdev.timeout_us === 100000, rdev);
+   rdev.holdoff_us === 200000 && rdev.timeout_us === 100000 && rdev.rest_us === 5000 && rdev.quiet_us === 5000, rdev);
 ok("RESET para a medicao", get("running") === false);
 get("refreshStats")();
 ok("RESET congela a duracao", tile("st-elapsed") === "3,0 s", tile("st-elapsed"));
@@ -370,7 +395,8 @@ if (m) {
   const mode = m[3] === "0" ? "c" : "m";
   ok("FW_DEFAULT igual ao CFG_DEFAULT",
      fwDef.t0pull === pull && fwDef.edge === edge && fwDef.mode === mode &&
-     fwDef.holdoff_us === Number(m[4]) && fwDef.timeout_us === Number(m[5]), [m.slice(1), fwDef]);
+     fwDef.holdoff_us === Number(m[4]) && fwDef.timeout_us === Number(m[5]) &&
+     fwDef.rest_us === Number(m[6]) && fwDef.quiet_us === Number(m[7]), [m.slice(1), fwDef]);
 }
 ok("firmware inicia com CFG_DEFAULT", /static const cfg_t CFG_DEFAULT\s*=\s*CFG_DEFAULT_INIT;/.test(fw) &&
    /static cfg_t cfg\s*=\s*CFG_DEFAULT_INIT;/.test(fw));

@@ -49,7 +49,9 @@ const REP_DEFAULTS = {
   "cfg.mode.c": "Click (T1_CLICK)",
   "cfg.mode.m": "Motion (T1_MOTION)",
   "cfg.holdoff.label": "Holdoff (ms)",
-  "cfg.timeout.label": "Timeout / watchdog (\u00b5s)"
+  "cfg.timeout.label": "Timeout / watchdog (\u00b5s)",
+  "cfg.rest.label": "T0 rest before re-arm (ms)",
+  "cfg.quiet.label": "T1 quiet before T0 (ms)"
 };
 
 const Report = (() => {
@@ -203,7 +205,9 @@ const Report = (() => {
       [label("cfg.edge.label"), pick({ r: label("cfg.edge.r"), f: label("cfg.edge.f") }, c.edge)],
       [label("cfg.mode.label"), pick({ c: label("cfg.mode.c"), m: label("cfg.mode.m") }, c.mode)],
       [label("cfg.holdoff.label"), (c.holdoff_ms === undefined ? NO : c.holdoff_ms)],
-      [label("cfg.timeout.label"), (c.timeout_us === undefined ? NO : c.timeout_us)]
+      [label("cfg.timeout.label"), (c.timeout_us === undefined ? NO : c.timeout_us)],
+      [label("cfg.rest.label"), (c.rest_ms === undefined || c.rest_ms === null ? NO : c.rest_ms)],
+      [label("cfg.quiet.label"), (c.quiet_ms === undefined || c.quiet_ms === null ? NO : c.quiet_ms)]
     ];
   }
 
@@ -378,7 +382,8 @@ const Report = (() => {
       config: {
         t0pull: c.t0pull || null, edge: c.edge || null, mode: c.mode || null,
         holdoff_ms: c.holdoff_ms ?? null, holdoff_us: c.holdoff_us ?? null,
-        timeout_us: c.timeout_us ?? null
+        timeout_us: c.timeout_us ?? null,
+        rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null
       },
       counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray },
       axes: {}
