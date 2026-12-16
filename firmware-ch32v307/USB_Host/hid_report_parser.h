@@ -5,7 +5,12 @@
 extern "C" {
 #endif
 
-#include "stdint.h"
+#include <stdint.h>
+
+/* HID_ParseMouseLayout return codes (independent of the WCH ERR_* codes, so
+   the parser builds without the WCH headers). */
+#define HID_PARSE_OK    0
+#define HID_PARSE_FAIL  1
 
 /******************************************************************************/
 /* Mouse layout extracted from a HID Report Descriptor.
@@ -67,7 +72,6 @@ static inline int32_t hid_bits( const uint8_t *buf, uint16_t bit_off, uint8_t bi
 /******************************************************************************/
 /* Function Declaration */
 extern uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layout_t *out );
-extern uint8_t HID_GetReportDescr( uint8_t ep0_size, uint8_t intf_num, uint8_t *pbuf, uint16_t wanted_len, uint16_t *plen );
 
 #ifdef __cplusplus
 }

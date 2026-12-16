@@ -24,6 +24,7 @@ __attribute__((aligned(4))) static const uint8_t SetupSetIdle[ ] =
 /* Function Declaration */
 extern uint8_t HID_SetProtocol( uint8_t ep0_size, uint8_t intf_num );
 extern uint8_t HID_SetIdle( uint8_t ep0_size, uint8_t intf_num, uint8_t duration, uint8_t reportid );
+extern uint8_t HID_GetReportDescr( uint8_t ep0_size, uint8_t intf_num, uint8_t *pbuf, uint16_t wanted_len, uint16_t *plen );
 
 #ifdef __cplusplus
 }

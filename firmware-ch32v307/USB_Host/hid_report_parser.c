@@ -1,4 +1,7 @@
-#include "usb_host_config.h"
+/* Pure parser: no WCH header, no hardware access, so it also compiles on a PC
+   for tests/hid_parser.test.c. The USB transfer that fetches the descriptor
+   (HID_GetReportDescr) lives in usb_host_hid.c. */
+#include <string.h>
 #include "hid_report_parser.h"
 
 /*********************************************************************
@@ -45,8 +48,8 @@ static int32_t HID_ItemSigned( uint32_t data, uint8_t dlen )
  *          len:  descriptor length
  *          out:  filled with the recovered layout on success
  *
- * @return  ERR_SUCCESS if X and Y were found (buttons are optional).
- *          ERR_USB_UNSUPPORT otherwise.
+ * @return  HID_PARSE_OK if X and Y were found (buttons are optional).
+ *          HID_PARSE_FAIL otherwise.
  */
 uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layout_t *out )
 {
@@ -174,45 +177,5 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
     }
 
     out->valid = ( x_found && y_found );
-    return ( out->valid ) ? ERR_SUCCESS : ERR_USB_UNSUPPORT;
-}
-
-/*********************************************************************
- * @fn      HID_GetReportDescr
- *
- * @brief   Fetch the HID Report Descriptor of a HID interface with a
- *          class GET_DESCRIPTOR on control EP0 (bmRequestType 0x81,
- *          bRequest 0x06, wValue 0x2200 = Report Descriptor, wIndex =
- *          interface number). Follows the pattern of USBHSH_GetConfigDescr
- *          / USBHSH_GetDeviceDescr.
- *
- * @param   ep0_size:   device endpoint 0 max packet size
- *          intf_num:   interface number (wIndex)
- *          pbuf:       output buffer
- *          wanted_len: number of bytes requested (wLength)
- *          plen:       receives the number of bytes actually read
- *
- * @return  ERR_SUCCESS or error code.
- */
-uint8_t HID_GetReportDescr( uint8_t ep0_size, uint8_t intf_num, uint8_t *pbuf, uint16_t wanted_len, uint16_t *plen )
-{
-    uint8_t s;
-
-    memset( pUSBHS_SetupRequest, 0, sizeof( USB_SETUP_REQ ) );
-    pUSBHS_SetupRequest->bRequestType = 0x81;                        /* IN | CLASS | INTERFACE */
-    pUSBHS_SetupRequest->bRequest      = USB_GET_DESCRIPTOR;         /* GET_DESCRIPTOR          */
-    pUSBHS_SetupRequest->wValue        = (uint16_t)( 0x22u << 8 );   /* HID Report Descriptor   */
-    pUSBHS_SetupRequest->wIndex        = (uint16_t)intf_num;
-    pUSBHS_SetupRequest->wLength       = wanted_len;
-
-    s = USBHSH_CtrlTransfer( ep0_size, pbuf, plen );
-    if( s != ERR_SUCCESS )
-    {
-        return s;
-    }
-    if( ( plen != NULL ) && ( *plen > wanted_len ) )
-    {
-        *plen = wanted_len;
-    }
-    return ERR_SUCCESS;
+    return ( out->valid ) ? HID_PARSE_OK : HID_PARSE_FAIL;
 }

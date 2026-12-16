@@ -672,7 +672,7 @@ RETRY:
         {
             if (HID_GetReportDescr(Dev.bEp0MaxPks, Ctl.Interface[0].IntfNum,
                                    rdesc_buf, want, &len) == ERR_SUCCESS
-                && HID_ParseMouseLayout(rdesc_buf, len, &layout) == ERR_SUCCESS)
+                && HID_ParseMouseLayout(rdesc_buf, len, &layout) == HID_PARSE_OK)
             {
                 rdesc_ok = 1;
             }
