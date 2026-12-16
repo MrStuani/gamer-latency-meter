@@ -17,7 +17,8 @@ const VALUES = {
   "cfg-holdoff": "200", "cfg-timeout": "100000"
 };
 
-const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (() => {})), set: () => true });
+const drawn = [];                       /* texto escrito no canvas (fillText) */
+const ctx2d = new Proxy({ fillText: (s) => drawn.push(String(s)) }, { get: (t, k) => (k in t ? t[k] : (() => {})), set: () => true });
 const el = (id) => ({
   id, textContent: "", value: "", disabled: false, innerHTML: "", className: "",
   dataset: {}, style: {}, children: [], width: 920, height: 320,
@@ -117,6 +118,19 @@ const tile = (id) => String(cache.get(id).textContent);
 ok("tile p50 = mediana", tile("st-p50") === "824,0 \u00b5s", tile("st-p50"));
 ok("tile p95", /^\d+,\d+ (ms|\u00b5s)$/.test(tile("st-p95")), tile("st-p95"));
 ok("tile count", tile("st-count") === "50", tile("st-count"));
+
+/* ---------- eixo Y do grafico: unidade certa ---------- */
+drawn.length = 0;
+get("drawScatter")();
+ok("eixo Y sub-ms em µs", drawn.length > 0 && drawn.every((s) => s.endsWith("µs")), drawn);
+ok("eixo Y sub-ms mostra 849", drawn.some((s) => s.startsWith("849")), drawn);
+get("globalThis.__keep = DATA.click.slice(); DATA.click.length = 0");
+get("[2000000, 2500000, 3000000].forEach((lat, i) => DATA.click.push({ seq: i + 1, lat }))");
+drawn.length = 0;
+get("drawScatter")();
+ok("eixo Y acima de 1 ms em ms", drawn.length > 0 && drawn.every((s) => / ms$/.test(s)), drawn);
+ok("eixo Y 3 ms", drawn.some((s) => s.startsWith("3,")), drawn);
+get("DATA.click.length = 0; __keep.forEach((s) => DATA.click.push(s))");
 
 /* ---------- botoes de export ligam e baixam ---------- */
 get("bindUI")();

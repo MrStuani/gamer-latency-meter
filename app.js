@@ -86,7 +86,11 @@ function drawScatter() {
   const span = (max - min) || 1;
   const padT = 8, padB = 22, padL = 48;
 
-  // grid
+  // grid — mesma regra de unidade do relatório: µs abaixo de 1 ms, ms acima.
+  // As casas decimais seguem o passo da grade, para rótulos vizinhos não saírem iguais.
+  const u = Report.unitOf(max);
+  const step = span / 4 / u.div;
+  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
   ctx.strokeStyle = cssVar("--grid");
   ctx.fillStyle = cssVar("--mut");
   ctx.font = "10px monospace";
@@ -94,7 +98,7 @@ function drawScatter() {
     const y = padT + (i / 4) * (H - padT - padB);
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - 6, y); ctx.stroke();
     const v = max - (i / 4) * span;
-    ctx.fillText(Report.num(v / 1000, v / 1000 >= 10 ? 1 : 2) + "ms", 2, y + 3);
+    ctx.fillText(Report.num(v / u.div, digits) + " " + u.label, 2, y + 3);
   }
 
   const xFor = (i) => padL + (i / Math.max(1, use.length - 1)) * (W - padL - 6);
