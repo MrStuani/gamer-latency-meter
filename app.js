@@ -21,6 +21,7 @@ let sessionCfg = null;     // configuração confirmada da medição atual/últi
 let unsaved = false;       // há amostras recebidas desde a última exportação
 let replyTimeoutMs = 1500; // espera por #ACK/#ERR de um comando
 const waiters = [];        // comandos aguardando resposta, em ordem de envio
+let logNextStat = false;   // o próximo #STAT responde ao botão STAT e vai para o log
 
 const $ = (id) => document.getElementById(id);
 const fmtUs = (ns) => (ns === undefined || ns === null) ? "—"
@@ -195,7 +196,13 @@ function decodeText(chunk) {
 
 function handleText(t) {
   if (!t || !t.startsWith("#")) return;
-  if (t.startsWith("#STAT")) { parseStat(t); log.m(t); return; }
+  if (t.startsWith("#STAT")) {
+    /* O STAT automático (a cada 2 s) só atualiza devInfo: no log ele expulsaria
+       os eventos que importam. O pedido manual continua aparecendo. */
+    parseStat(t);
+    if (logNextStat) { logNextStat = false; log.m(t); }
+    return;
+  }
   if (t.startsWith("#VER")) {
     devInfo.ver = t.replace(/^#VER\s*/i, "").trim() || null;
     log.m(t);
@@ -620,7 +627,7 @@ function bindUI() {
   };
   $("btn-start").onclick = startMeasurement;
   $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
-  $("btn-stat").onclick  = async () => { await sendLine("STAT"); };
+  $("btn-stat").onclick  = async () => { logNextStat = true; await sendLine("STAT"); };
   $("btn-reset").onclick = resetDevice;
 
   $("cfg-preset").addEventListener("change", (e) => {

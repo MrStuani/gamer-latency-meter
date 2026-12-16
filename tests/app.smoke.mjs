@@ -363,5 +363,17 @@ if (m) {
 ok("firmware inicia com CFG_DEFAULT", /static const cfg_t CFG_DEFAULT\s*=\s*CFG_DEFAULT_INIT;/.test(fw) &&
    /static cfg_t cfg\s*=\s*CFG_DEFAULT_INIT;/.test(fw));
 
+/* ---------- STAT automatico nao polui o log; o manual aparece ---------- */
+const nLog = logs().length;
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=7 stray=0 hz=150000000");
+ok("STAT automatico fora do log", logs().length === nLog, logs()[0]);
+ok("STAT automatico ainda atualiza devInfo", get("devInfo.order") === 7);
+await click("btn-stat");
+ok("botao STAT envia STAT", sent[sent.length - 1] === "STAT", sent);
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=8 stray=0 hz=150000000");
+ok("STAT manual entra no log", logs().length === nLog + 1 && logs()[0].text.startsWith("#STAT"), logs()[0]);
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=9 stray=0 hz=150000000");
+ok("so a resposta do clique entra no log", logs().length === nLog + 1);
+
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
