@@ -17,7 +17,66 @@ let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/lim
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
-let unsaved = false;       // há amostras recebidas desde a última exportação
+
+/* ============================ sessões ============================ */
+/* A medição atual vive nos globais acima (DATA, stCounters, devInfo...). Cada
+   START guarda a anterior em `sessions`, só em memória: fechar a página perde
+   o que não foi exportado. */
+const MAX_SESSIONS = 20;
+const sessions = [];       // sessões guardadas, a mais antiga primeiro
+let sessionSeq = 0;
+let currentSession = { id: ++sessionSeq, name: "" };   // nome/id da medição atual
+
+const sessionName = (s) => s.name || I18N.t("sess.default", { n: s.id });
+
+/* A medição atual no mesmo formato das guardadas (com referências vivas). */
+function liveSession() {
+  return { id: currentSession.id, name: currentSession.name, startedAt, elapsedMs: elapsedNow(),
+           cfg: sessionCfg, data: DATA, counters: stCounters, dev: devInfo, current: true };
+}
+
+/* Todas, a mais antiga primeiro; a atual por último. */
+const sessionList = () => sessions.concat([liveSession()]);
+
+/* Antes de um START: guarda a medição atual (se tiver amostras) como sessão,
+   com cópia das amostras, e abre uma sessão nova. Respeita MAX_SESSIONS. */
+function archiveSession() {
+  if (DATA.click.length || DATA.motion.length) {
+    const s = liveSession();
+    delete s.current;
+    s.data = { click: DATA.click.slice(), motion: DATA.motion.slice() };
+    s.counters = { ...stCounters };
+    s.dev = { ...devInfo };
+    sessions.push(s);
+    if (sessions.length > MAX_SESSIONS) {
+      sessions.splice(0, sessions.length - MAX_SESSIONS);
+      log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
+    }
+    currentSession = { id: ++sessionSeq, name: "" };
+  }
+}
+
+function findSession(id) {
+  return id === currentSession.id ? liveSession() : sessions.find((s) => s.id === id) || null;
+}
+
+function renameSession(id, name) {
+  const clean = String(name || "").trim().slice(0, 40);
+  if (id === currentSession.id) currentSession.name = clean;
+  else { const s = sessions.find((x) => x.id === id); if (s) s.name = clean; }
+}
+
+/* Comparação de um eixo entre duas sessões: as métricas do relatório, em ns
+   (n em amostras), e a diferença B − A. null quando falta amostra. */
+const COMPARE_KEYS = ["n", "min", "p50", "mean", "p95", "p99", "max", "std"];
+function compareSessions(aId, bId, axis) {
+  const a = findSession(aId), b = findSession(bId);
+  const sa = a ? Report.statsOf(a.data[axis]) : null, sb = b ? Report.statsOf(b.data[axis]) : null;
+  return COMPARE_KEYS.map((key) => {
+    const va = sa ? sa[key] : null, vb = sb ? sb[key] : null;
+    return { key, a: va, b: vb, delta: va === null || vb === null ? null : vb - va };
+  });
+}
 
 /* ============================ estatísticas ============================ */
 /* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
@@ -50,7 +109,6 @@ function clearData() {
   stCounters = emptyCounters();
   lastSeq = 0;
   devInfo.order = 0; devInfo.stray = 0;
-  unsaved = false;
 }
 
 /* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
@@ -63,6 +121,7 @@ function reportContext() {
     counters: stCounters,
     config: sessionCfg || readConfig(),
     dev: devInfo,
-    elapsedMs: elapsedNow()
+    elapsedMs: elapsedNow(),
+    sessionName: sessionName(currentSession)
   };
 }

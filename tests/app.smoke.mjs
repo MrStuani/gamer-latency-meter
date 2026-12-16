@@ -303,17 +303,10 @@ let confirmAnswer = true;
 sandbox.confirm = (m) => { confirms.push(m); return confirmAnswer; };
 const click = (id) => cache.get(id).onclick();
 
-/* ---------- START com dados nao exportados pergunta antes de descartar ---------- */
+/* ---------- START nao descarta nada: a medicao anterior vira sessao ---------- */
 for (let i = 0; i < 3; i++) get("pump")(frame(0, 0, i + 1, 500000));
-confirmAnswer = false;
-await click("btn-start");
-ok("START com dados nao exportados pede confirmacao", confirms.length === 1, confirms);
-ok("confirm recusado nao envia nada", sent.length === 0, sent);
-ok("confirm recusado preserva os dados", get("DATA.click.length") === 3);
-ok("confirm recusado nao inicia", get("running") === false);
 
 /* ---------- START envia CONF, espera o ACK, depois START ---------- */
-confirmAnswer = true;
 VALUES["cfg-holdoff"] = "150";
 let p = click("btn-start");
 await tick();
@@ -326,6 +319,10 @@ ok("START limpa a medicao anterior", get("DATA.click.length") === 0 && get("stCo
 feed("#ACK START");
 await p;
 ok("START inicia apos o ACK", get("running") === true);
+ok("START nao pede confirmacao", confirms.length === 0, confirms);
+ok("START guarda a medicao anterior como sessao", get("sessions.length") === 1 &&
+   get("sessions[0].data.click.length") === 3 && get("sessions[0].counters.total") === 3,
+   [get("sessions.length"), get("sessions[0] && sessions[0].data.click.length")]);
 
 /* o relatorio registra a configuracao confirmada, nao a da tela */
 VALUES["cfg-holdoff"] = "999"; VALUES["cfg-t0pull"] = "down";
@@ -456,6 +453,62 @@ await click("btn-reset");
 ok("RESET sem resposta nao mexe na tela", cfgNow()[3] === "50", cfgNow());
 ok("RESET sem resposta aparece no log", logs()[0].cls === "e" && logs()[0].text.includes("RESET"), logs()[0]);
 
+/* ---------- sessoes: cada START guarda a anterior; comparacao A x B ---------- */
+{
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+  get("sessions.length = 0; clearData()");
+  await startOk();
+  for (let i = 1; i <= 4; i++) get("pump")(frame(0, 0, i, 1000000 + i * 1000));
+  get("renameSession")(get("currentSession.id"), "Mouse <A>");
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+  await startOk();
+  ok("sessao anterior guardada com nome, amostras e config", get("sessions.length") === 1 &&
+     get("sessions[0].name") === "Mouse <A>" && get("sessions[0].data.click.length") === 4 &&
+     get("sessions[0].cfg.holdoff_us") === 200000, get("sessions.map((s) => [s.name, s.data.click.length])"));
+  ok("sessao nova comeca vazia", get("DATA.click.length") === 0 && get("stCounters.total") === 0);
+  ok("limpar a sessao atual nao mexe na guardada",
+     (get("clearData()"), get("sessions[0].data.click.length")) === 4);
+  for (let i = 1; i <= 4; i++) get("pump")(frame(0, 0, i, 2000000 + i * 1000));
+  get("renameSession")(get("currentSession.id"), "Mouse B");
+
+  const rows = get("compareSessions")(get("sessions[0].id"), get("currentSession.id"), "click");
+  const sa = get("Report.statsOf")(get("sessions[0].data.click")), sb = get("Report.statsOf")(get("DATA.click"));
+  const r50 = rows.find((r) => r.key === "p50");
+  ok("comparacao A x B: p50 e B - A", r50 && r50.a === sa.p50 && r50.b === sb.p50 && r50.delta === sb.p50 - sa.p50 &&
+     r50.delta === 1000000, r50);
+  ok("comparacao tem as metricas do relatorio",
+     ["n", "min", "p50", "mean", "p95", "p99", "max", "std"].every((k) => rows.some((r) => r.key === k)), rows.map((r) => r.key));
+
+  setCfg({ "cmp-a": String(get("sessions[0].id")), "cmp-b": String(get("currentSession.id")), "cmp-axis": "click" });
+  get("renderSessions")();
+  const sessHtml = String(cache.get("sess-rows").innerHTML), cmpHtml = String(cache.get("cmp-rows").innerHTML);
+  ok("tabela de sessoes escapa o nome", sessHtml.includes("Mouse &lt;A&gt;") && !sessHtml.includes("<A>"), sessHtml.slice(0, 300));
+  ok("tabela de sessoes marca a atual", sessHtml.includes(get("I18N.t")("sess.current")), sessHtml.slice(0, 300));
+  ok("comparacao na tela com B - A", cmpHtml.includes(get("fmtUs")(1000000)), cmpHtml.slice(0, 400));
+
+  const rj = JSON.parse(get("Report.build")(get("reportContext()")).json);
+  ok("relatorio leva o nome da sessao", rj.session === "Mouse B" &&
+     get("Report.build")(get("reportContext()")).txt.includes("Mouse B"), rj.session);
+
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+  await startOk();
+  const nSess = get("sessions.length");
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+  await startOk();
+  ok("START sem amostras nao cria sessao vazia", get("sessions.length") === nSess && nSess === 2, get("sessions.length"));
+
+  get("for (let i = sessions.length; i < MAX_SESSIONS; i++) sessions.push({ id: 900 + i, name: 'x', data: { click: [], motion: [] }, counters: {}, dev: {} })");
+  get("pump")(frame(0, 0, 1, 1000000));
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+  const firstId = get("sessions[0].id");
+  await startOk();
+  ok("limite de sessoes descarta a mais antiga", get("sessions.length") === get("MAX_SESSIONS") &&
+     get("sessions[0].id") !== firstId, get("sessions.length"));
+  ok("descarte de sessao aparece no log", logs().some((l) => l.text === get("I18N.t")("log.sessionDropped", { n: get("MAX_SESSIONS") })),
+     logs().slice(0, 3));
+  p = click("btn-stop"); feed("#ACK STOP"); await p;
+}
+
 /* ---------- FW_DEFAULT do app = CFG_DEFAULT do firmware ---------- */
 const fw = src("firmware-rp2350/main.c");
 const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(src("firmware-rp2350/measure.h"));
@@ -493,7 +546,7 @@ cache.get("btn-clear").onclick();
 ok("Limpar sem dispositivo mantem START desligado", cache.get("btn-start").disabled === true);
 ok("Limpar sem dispositivo mantem RESET desligado", cache.get("btn-reset").disabled === true);
 ok("Limpar zera sessao e duracao", get("sessionCfg") === null && get("reportContext()").elapsedMs === 0);
-ok("Limpar zera o aviso de nao exportado", get("unsaved") === false);
+ok("Limpar esvazia a sessao atual", get("DATA.click.length") === 0 && get("stCounters.total") === 0);
 get("port = {}; writer = { write: async (b) => __sentPush(b) }");
 cache.get("btn-clear").onclick();
 ok("Limpar com dispositivo mantem START ligado", cache.get("btn-start").disabled === false);

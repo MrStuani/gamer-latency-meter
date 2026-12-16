@@ -81,13 +81,13 @@ async function applyConf() {
   return cfg;
 }
 
-/* START: confirma o descarte, envia CONF, espera o ACK, limpa e só então inicia.
-   A limpeza vem antes do START para nenhuma amostra nova cair no meio dela. */
+/* START: envia CONF, espera o ACK, guarda a medição anterior como sessão, limpa
+   e só então inicia. Nada é descartado, então não há o que confirmar. A limpeza
+   vem antes do START para nenhuma amostra nova cair no meio dela. */
 async function startMeasurement() {
-  const hasData = DATA.click.length > 0 || DATA.motion.length > 0;
-  if (unsaved && hasData && !confirm(I18N.t("confirm.discard"))) return;
   try {
     await applyConf();
+    archiveSession();
     clearData();
     await command("START", "START");
   } catch (e) {
@@ -99,7 +99,75 @@ async function startMeasurement() {
   startedAt = Date.now();
   elapsedFinal = 0;
   running = true;
+  renderSessions();
   redraw();
+}
+
+/* ============================ sessões ============================ */
+const esc = (s) => String(s).replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const axisOf = (s) => (s.cfg && s.cfg.mode === "m" ? "motion" : "click");
+const COMPARE_LABEL = { n: "rep.samples", min: "rep.min", p50: "rep.p50", mean: "rep.mean",
+                        p95: "rep.p95", p99: "rep.p99", max: "rep.max", std: "rep.std" };
+
+function fmtTime(ms) {
+  if (!ms) return "\u2014";
+  try { return new Date(ms).toLocaleTimeString(I18N.lang); } catch { return new Date(ms).toISOString(); }
+}
+
+/* Mantém a escolha do usuário se ela ainda existe; senão, a padrão. */
+function fillSelect(sel, list, fallback) {
+  const keep = Number(sel.value);
+  const ids = list.map((s) => s.id);
+  sel.innerHTML = list.map((s) => `<option value="${s.id}">${esc(sessionName(s))}` +
+    (s.current ? " " + esc(I18N.t("sess.current")) : "") + "</option>").join("");
+  sel.value = String(ids.includes(keep) ? keep : fallback);
+}
+
+function renderSessions() {
+  const list = sessionList();
+  $("sess-rows").innerHTML = list.slice().reverse().map((s) => {
+    const axis = axisOf(s), st = Report.statsOf(s.data[axis]);
+    const n = s.data.click.length + s.data.motion.length;
+    return `<tr><td><input class="sess-name" data-id="${s.id}" maxlength="40" value="${esc(sessionName(s))}" />` +
+      (s.current ? ` <span class="note">${esc(I18N.t("sess.current"))}</span>` : "") + "</td>" +
+      `<td>${esc(fmtTime(s.startedAt))}</td><td>${esc(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c"))}</td>` +
+      `<td>${n}</td><td>${st ? esc(fmtUs(st.p50)) : "\u2014"}</td></tr>`;
+  }).join("");
+
+  const a = $("cmp-a"), b = $("cmp-b");
+  const prev = list.length > 1 ? list[list.length - 2].id : list[0].id;
+  fillSelect(a, list, prev);
+  fillSelect(b, list, list[list.length - 1].id);
+  const axis = $("cmp-axis").value === "motion" ? "motion" : "click";
+  const fmt = (key, v) => (v === null ? "\u2014" : key === "n" ? String(v) : fmtUs(v));
+  const fmtDelta = (key, d) => (d === null ? "\u2014" : (d > 0 ? "+" : d < 0 ? "\u2212" : "") +
+    (key === "n" ? String(Math.abs(d)) : fmtUs(Math.abs(d))));
+  $("cmp-rows").innerHTML = compareSessions(Number(a.value), Number(b.value), axis).map((r) =>
+    `<tr><th>${esc(I18N.t(COMPARE_LABEL[r.key]))}</th><td>${esc(fmt(r.key, r.a))}</td>` +
+    `<td>${esc(fmt(r.key, r.b))}</td><td>${esc(fmtDelta(r.key, r.delta))}</td></tr>`).join("");
+}
+
+/* Re-render periódico (p50 e contagem da sessão atual mudam ao vivo), mas não
+   enquanto alguém digita um nome: o innerHTML apagaria o campo. */
+let lastSessRender = 0;
+function maybeRenderSessions() {
+  const now = Date.now();
+  if (now - lastSessRender < 1000) return;
+  const f = document.activeElement;
+  if (f && f.classList && f.classList.contains("sess-name")) return;
+  lastSessRender = now;
+  renderSessions();
+}
+
+function bindSessions() {
+  $("sess-rows").addEventListener("change", (e) => {
+    const id = e.target && e.target.dataset ? Number(e.target.dataset.id) : 0;
+    if (!id) return;
+    renameSession(id, e.target.value);
+    renderSessions();
+  });
+  ["cmp-a", "cmp-b", "cmp-axis"].forEach((id) => $(id).addEventListener("change", renderSessions));
 }
 
 /* ============================ UI ============================ */
@@ -330,6 +398,7 @@ function bindPinoutZoom() {
 
 /* ============================ eventos UI ============================ */
 function bindUI() {
+  bindSessions();
   bindPinoutZoom();
   $("btn-connect").onclick = connect;
   $("btn-disconnect").onclick = disconnect;
@@ -359,7 +428,7 @@ function bindUI() {
     clearData();
     if (running) startedAt = Date.now();          /* segue medindo, a partir de zero */
     else { sessionCfg = null; elapsedFinal = 0; startedAt = 0; }
-    setUi(Boolean(port)); redraw();
+    setUi(Boolean(port)); renderSessions(); redraw();
   };
 
   // redraw em intervalos curtos para acompanhar tráfego alto
@@ -368,6 +437,7 @@ function bindUI() {
   // re-traduz conteúdo dinâmico ao trocar o idioma
   window.addEventListener("i18n:change", () => {
     cfgNote();
+    renderSessions();
     setUi(Boolean(port));
     if (!("serial" in navigator)) $("conn-hint").textContent = I18N.t("ws.notAvail");
   });
@@ -380,7 +450,6 @@ function exportReport(kind) {
   const out = Report.build(reportContext());
   const type = out.mime[kind];
   download(blob(out[kind], type), `${I18N.t("exp.csvName")}_${ts()}.${out.ext[kind]}`, type);
-  unsaved = false;
 }
 
 function readConfig() {
@@ -410,6 +479,7 @@ function redraw() {
   refreshStats();
   drawScatter();
   drawHistogram();
+  maybeRenderSessions();
   setUi(Boolean(port));
 }
 

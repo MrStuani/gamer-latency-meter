@@ -117,6 +117,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 - **WebSerial** to speak CDC at 115200&nbsp;8-N-1 with the meter.
 - **Multilingual UI (10 languages):** English · Português (BR) · Español · Français · Deutsch · Italiano · 中文 · 日本語 · 한국어 · Русский — auto-detected from your browser or the header selector.
 - Live scatter + histogram, real-time stats (avg / min-max / **median · p95 · p99** / std / timeouts / drops).
+- **Sessions:** every START keeps the previous measurement (samples, counters, confirmed config) in memory, up to 20. Name them (e.g. *Mouse A*, *Mouse B*) and compare two side by side — min / median / mean / p95 / p99 / max / std and the B − A difference. They live only while the page is open, so export what you want to keep; the report carries the session name.
 - **Human-readable reports** in `.txt`, `.md`, `.csv` and `.json` — see below.
 
 > ⚠️ WebSerial requires **Chrome or Edge (desktop)** and a secure context
