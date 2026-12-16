@@ -1,13 +1,21 @@
-TOOLCHAIN_DIR = E:\mount\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC
+# Toolchain: the WCH GCC that ships with MounRiver Studio (riscv-none-embed-gcc 8;
+# a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute).
+# Point WCH_TOOLCHAIN at its "RISC-V Embedded GCC" folder, either as an
+# environment variable or on the command line:
+#   make WCH_TOOLCHAIN="C:/MounRiver/.../Toolchain/RISC-V Embedded GCC"
+# or leave it unset with riscv-none-embed-gcc on the PATH.
+ifdef WCH_TOOLCHAIN
+  BIN = $(WCH_TOOLCHAIN)/bin/
+endif
 PREFIX  = riscv-none-embed-
-CC      = $(TOOLCHAIN_DIR)\bin\$(PREFIX)gcc
-AS      = $(TOOLCHAIN_DIR)\bin\$(PREFIX)gcc -x assembler-with-cpp
-LD      = $(TOOLCHAIN_DIR)\bin\$(PREFIX)gcc
-OBJCOPY = $(TOOLCHAIN_DIR)\bin\$(PREFIX)objcopy
-SIZE    = $(TOOLCHAIN_DIR)\bin\$(PREFIX)size
+CC      = "$(BIN)$(PREFIX)gcc"
+AS      = "$(BIN)$(PREFIX)gcc" -x assembler-with-cpp
+LD      = "$(BIN)$(PREFIX)gcc"
+OBJCOPY = "$(BIN)$(PREFIX)objcopy"
+SIZE    = "$(BIN)$(PREFIX)size"
 
 TARGET  = ch32v307-usbhid-latency
-DEFS    = -DCH32V30x_D8C
+DEFS    = -DCH32V30x_D8C -DCDC_PRINT
 MCU     = -march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore
 OPT     = -O2 -g
 F_CPU   = -DSYSCLK_FREQ=144000000
@@ -15,6 +23,7 @@ F_CPU   = -DSYSCLK_FREQ=144000000
 INCLUDES = \
 	-Isrc \
 	-IUSB_Host \
+	-IUSB_Device \
 	-IEVT_Support/Core \
 	-IEVT_Support/Debug \
 	-IEVT_Support/Peripheral/inc
@@ -50,7 +59,9 @@ SRC_PERIPH = \
 SRC_USB = \
 	USB_Host/ch32v30x_usbhs_host.c \
 	USB_Host/usb_host_hid.c \
-	USB_Host/hid_report_parser.c
+	USB_Host/hid_report_parser.c \
+	USB_Device/ch32v30x_usbfs_device.c \
+	USB_Device/usb_desc.c
 
 SRC_APP = \
 	src/main.c \

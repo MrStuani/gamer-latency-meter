@@ -1,16 +1,41 @@
 # build.ps1 - Build script for CH32V307 USB HID Latency firmware
-# Usage: .\build.ps1          (compile)
-#        .\build.ps1 clean    (clean build artifacts)
+# Usage: .\build.ps1                       (compile)
+#        .\build.ps1 clean                 (clean build artifacts)
+#        .\build.ps1 -Toolchain "<path>"   (toolchain folder, see below)
+#
+# Toolchain: the WCH GCC that ships with MounRiver Studio (riscv-none-embed-gcc 8;
+# a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute). Give its
+# "RISC-V Embedded GCC" folder with -Toolchain or the WCH_TOOLCHAIN environment
+# variable, or put its bin folder on the PATH.
+
+param(
+    [Parameter(Position = 0)][string]$Action = "build",
+    [string]$Toolchain = $env:WCH_TOOLCHAIN
+)
 
 $ErrorActionPreference = "Stop"
 
 # Toolchain
-$TOOLCHAIN = "E:\mount\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC\bin"
-$CC    = "$TOOLCHAIN\riscv-none-embed-gcc.exe"
-$AS    = "$TOOLCHAIN\riscv-none-embed-gcc.exe"
-$LD    = "$TOOLCHAIN\riscv-none-embed-gcc.exe"
-$OBJCOPY = "$TOOLCHAIN\riscv-none-embed-objcopy.exe"
-$SIZE  = "$TOOLCHAIN\riscv-none-embed-size.exe"
+if ($Toolchain) {
+    $BIN = Join-Path $Toolchain "bin"
+    if (-not (Test-Path (Join-Path $BIN "riscv-none-embed-gcc.exe"))) {
+        Write-Host "riscv-none-embed-gcc.exe not found in $BIN" -ForegroundColor Red
+        exit 1
+    }
+    $prefix = Join-Path $BIN "riscv-none-embed-"
+} elseif (Get-Command "riscv-none-embed-gcc" -ErrorAction SilentlyContinue) {
+    $prefix = "riscv-none-embed-"
+} elseif ($Action -ne "clean") {
+    Write-Host "WCH toolchain not found. Pass -Toolchain or set WCH_TOOLCHAIN to the" -ForegroundColor Red
+    Write-Host "MounRiver 'RISC-V Embedded GCC' folder, e.g.:" -ForegroundColor Red
+    Write-Host '  $env:WCH_TOOLCHAIN = "C:\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC"'
+    exit 1
+}
+$CC      = "${prefix}gcc"
+$AS      = "${prefix}gcc"
+$LD      = "${prefix}gcc"
+$OBJCOPY = "${prefix}objcopy"
+$SIZE    = "${prefix}size"
 
 $TARGET = "ch32v307-usbhid-latency"
 
@@ -36,7 +61,7 @@ $LDSCRIPT = "EVT_Support\Ld\Link.ld"
 $LDFLAGS = "$MCU -T$LDSCRIPT -nostartfiles -Wl,--gc-sections -Wl,-Map=$TARGET.map,--cref -specs=nosys.specs -specs=nano.specs -lc -lm -lnosys"
 
 # Handle clean
-if ($args -contains "clean") {
+if ($Action -eq "clean") {
     Write-Host "Cleaning..." -ForegroundColor Yellow
     Get-ChildItem -Recurse -Filter "*.o" | Remove-Item -Force -ErrorAction SilentlyContinue
     Remove-Item -Force "$TARGET.elf", "$TARGET.hex", "$TARGET.bin", "$TARGET.map" -ErrorAction SilentlyContinue
