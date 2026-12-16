@@ -44,10 +44,12 @@ void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys) {
     p->holdoff_ticks = (uint32_t)((uint64_t)c->holdoff_us * hz_sys / 2000000ull);
     p->timeout_us = c->timeout_us;
     p->rest_us = c->rest_us;
+    p->quiet_ticks = (uint32_t)((uint64_t)c->quiet_us * hz_sys / 2000000ull);
 }
 
 void pair_restart(pair_t *p) {
     p->pend = false; p->have_last = false;
+    p->have_t1 = false;                             /* contador do PIO recomeca */
     p->rest_token = false; p->rest_valid = false;   /* espera rest_us de repouso */
 }
 void pair_stop(pair_t *p)    { p->pend = false; }
@@ -68,16 +70,25 @@ void pair_t0(pair_t *p, uint32_t t, uint32_t now_us) {
         if (!p->rest_token) { p->bounce++; return; }                    /* nao voltou ao repouso */
         p->rest_token = false;
     }
-    if (p->pend) { p->emit(FT_DROPPED, p->pend_seq, p->pend_t0, 0, 0); p->drop++; }
     p->last_t0 = t; p->have_last = true;
+    /* Silencio: um T1 do eixo ha menos de quiet_us. Em movimento continuo o T1
+       que viria depois seria de um movimento anterior. O T0 nao fica pendente
+       e sai como ORDER: um T1 veio antes dele. */
+    if (p->quiet_ticks && p->have_t1 && (uint32_t)(t - p->last_t1) < p->quiet_ticks) {
+        p->emit(FT_ORDER, ++p->seq, t, p->last_t1, 0); p->order++; return;
+    }
+    if (p->pend) { p->emit(FT_DROPPED, p->pend_seq, p->pend_t0, 0, 0); p->drop++; }
     p->pend = true; p->pend_t0 = t; p->pend_seq = ++p->seq; p->pend_us = now_us;
 }
 
 void pair_t1(pair_t *p, uint32_t t) {
+    p->last_t1 = t; p->have_t1 = true;
     if (!p->pend) { p->stray++; return; }
     uint32_t dt = t - p->pend_t0;
     p->pend = false;
-    if (dt >= 0x80000000u) {                                     /* T1 antes de T0 */
+    /* T1 antes de T0: o core 0 drena o T0 primeiro, entao um T1 anterior lido
+       na mesma volta chega aqui (com quiet_us, os de voltas anteriores param no pair_t0). */
+    if (dt >= 0x80000000u) {
         p->emit(FT_ORDER, p->pend_seq, p->pend_t0, t, 0); p->order++; return;
     }
     p->emit(FT_SAMPLE, p->pend_seq, p->pend_t0, t, ticks_to_ns(dt, p->hz));

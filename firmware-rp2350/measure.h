@@ -51,9 +51,9 @@ typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, u
 
 typedef struct {
     frame_fn emit;
-    uint32_t hz, holdoff_ticks, timeout_us, rest_us;
-    bool     pend, have_last;
-    uint32_t pend_t0, pend_seq, pend_us, last_t0;
+    uint32_t hz, holdoff_ticks, timeout_us, rest_us, quiet_ticks;
+    bool     pend, have_last, have_t1;
+    uint32_t pend_t0, pend_seq, pend_us, last_t0, last_t1;
     bool     rest_token, rest_valid;   /* repouso: token = T0 pode rearmar */
     uint32_t rest_start;
     /* lidos pelo core 1 no STAT */

@@ -169,10 +169,42 @@ static void test_rest(void) {
     CHECK("repouso 0 desliga a regra", P.pend && P.bounce == 0, "pend=%d", P.pend);
 }
 
+/* Movimento continuo: com T1 chegando a cada 125 µs, um T0 casaria com o
+   pulso de um movimento anterior. O T0 so vale depois de quiet_us sem T1 do
+   eixo; senao vira ORDER (um T1 veio antes dele). */
+static void test_quiet(void) {
+    setup("f r m 0 100000 0 5000");
+    pair_t1(&P, US(1000));
+    T0(4000);
+    CHECK("T0 logo apos um T1 vira ORDER", !P.pend && nf == 1 && F[0].type == FT_ORDER && F[0].seq == 1 &&
+          F[0].t0 == US(4000) && F[0].t1 == US(1000) && P.order == 1,
+          "pend=%d nf=%d type=%u", P.pend, nf, F[0].type);
+    pair_t1(&P, US(4500));
+    CHECK("T0 rejeitado nao fica pendente", P.stray == 2 && nf == 1, "stray=%u nf=%d", P.stray, nf);
+
+    T0(9501);                                        /* 5,001 ms depois do ultimo T1 */
+    pair_t1(&P, US(9900));
+    CHECK("T0 depois de 5 ms sem T1 mede", nf == 2 && F[1].type == FT_SAMPLE && F[1].seq == 2 &&
+          F[1].lat == 399000, "nf=%d type=%u lat=%u", nf, F[1].type, F[1].lat);
+
+    T0(12000);                                       /* o T1 que acabou de casar tambem conta */
+    CHECK("T1 casado tambem conta para o silencio", nf == 3 && F[2].type == FT_ORDER, "nf=%d", nf);
+
+    pair_restart(&P);                                /* SMs rearmadas: nova base de tempo */
+    T0(13000);
+    CHECK("rearmar esquece o ultimo T1", P.pend, "pend=%d", P.pend);
+
+    setup("f r m 0 100000 0 0");
+    pair_t1(&P, US(1000));
+    T0(1001);
+    CHECK("silencio 0 desliga a regra", P.pend, "pend=%d", P.pend);
+}
+
 int main(void) {
     test_conf();
     test_pairing();
     test_rest();
+    test_quiet();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);
     return fail ? 1 : 0;
 }
