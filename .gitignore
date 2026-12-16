@@ -2,6 +2,12 @@
 firmware-ch32v307/build/
 firmware-rp2350/build/
 
+# MounRiver Studio 2: build output, editor state, and the .wvproj it generates
+# from .cproject when the project is opened
+firmware-ch32v307/obj/
+firmware-ch32v307/.mrs/
+*.wvproj
+
 *.o
 *.elf
 *.hex

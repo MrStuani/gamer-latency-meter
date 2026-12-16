@@ -224,6 +224,15 @@ $env:WCH_TOOLCHAIN = "C:\MounRiver_Studio2\resources\app\resources\win32\compone
 make WCH_TOOLCHAIN="<folder>"       # same build with GNU make
 ```
 
+**In MounRiver Studio 2:** *File → Open Project* (or *Load Project*) and pick
+`firmware-ch32v307/` (it holds `.project`/`.cproject`). Build with the hammer;
+the output is `firmware-ch32v307/obj/ch32v307-usbhid-latency.hex`, and the
+download button flashes it through the WCH-LinkE. The project has the same
+sources, include paths and defines (`CH32V30x_D8C`, `CDC_PRINT`) as
+`build.ps1`, at `-O2`. It keeps the WCH template's code generation
+(`-march=rv32imacxw`, the WCH compressed-instruction extension), so its image
+is a few hundred bytes smaller than the script's but runs the same code.
+
 Outputs `ch32v307-usbhid-latency.hex` / `.bin`. Flash with the WCH-LinkE.
 `PA0` = click, `PA1` = motion pulse (100% hardware via TIM2, 1 µs timer
 prescaler with the compare preload rising ~10&nbsp;µs after the ISR write).
