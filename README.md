@@ -96,12 +96,14 @@ in [`docs/protocol.md`](docs/protocol.md).
 .
 ├── index.html / app.js / i18n.js / style.css   → WebSerial app (root = GitHub Pages)
 ├── report.js                                  → report generator (txt / md / csv / json)
-├── tests/                                     → node tests, no dependencies
+├── tests/                                     → node tests (+ gcc for the HID parser)
+├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
 ├── firmware-ch32v307/                          → USB-HID 8kHz host → GPIO "translator"
 ├── firmware-rp2350/                            → Pico 2 edge-timestamper + protocol
 ├── LICENSE / NOTICE                            → MIT (first-party) + WCH carve-out
 └── docs/
-    └── protocol.md                             → protocol & architecture spec
+    ├── protocol.md                             → protocol & architecture spec
+    └── img/                                    → README photos and wiring diagram
 ```
 
 ## Web app
@@ -114,6 +116,11 @@ in [`docs/protocol.md`](docs/protocol.md).
 
 > ⚠️ WebSerial requires **Chrome or Edge (desktop)** and a secure context
 > (HTTPS or `localhost`). Mobile browsers won't work. A warning is shown in-app otherwise.
+
+**Hosting it on GitHub Pages:** the app is the repository root, so no build is
+needed. In the repository's *Settings → Pages*, pick *Deploy from a branch*,
+branch `main`, folder `/ (root)`. The site goes live at
+`https://<user>.github.io/<repo>/` within a few minutes.
 
 ## Latency report
 
