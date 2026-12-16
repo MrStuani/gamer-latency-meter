@@ -35,6 +35,8 @@ const REP_DEFAULTS = {
   "rep.drops": "drops",
   "rep.order": "order",
   "rep.stray": "stray",
+  "rep.lost": "lost",
+  "rep.corrupt": "corrupted",
   "rep.unknown": "unknown",
   "rep.col.axis": "axis",
 
@@ -230,13 +232,17 @@ const Report = (() => {
       timeouts: cnt.timeouts || 0,
       drops: cnt.drops || 0,
       order: dev.order || 0,
-      stray: dev.stray || 0
+      stray: dev.stray || 0,
+      lost: cnt.lost || 0,
+      corrupt: cnt.corrupt || 0
     };
     const discarded = [
       [label("rep.timeouts"), counters.timeouts],
       [label("rep.drops"), counters.drops],
       [label("rep.order"), counters.order],
-      [label("rep.stray"), counters.stray]
+      [label("rep.stray"), counters.stray],
+      [label("rep.lost"), counters.lost],
+      [label("rep.corrupt"), counters.corrupt]
     ];
     return {
       axes, counters,
@@ -385,7 +391,8 @@ const Report = (() => {
         timeout_us: c.timeout_us ?? null,
         rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null
       },
-      counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray },
+      counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
+                  lost: k.lost, corrupt: k.corrupt },
       axes: {}
     };
     for (const x of a.axes) {

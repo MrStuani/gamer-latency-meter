@@ -55,6 +55,7 @@ async function connect() {
     port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
     writer = port.writable.getWriter();
+    resetParser();
     await port.setSignals?.({ dataTerminalReady: true });
 
     setUi(true);

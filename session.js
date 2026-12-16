@@ -10,11 +10,15 @@ const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat}
 let running = false;
 let startedAt = 0;
 let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
-let stCounters = { total: 0, timeouts: 0, drops: 0 };
+/* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
+const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0 });
+let stCounters = emptyCounters();
+let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/limpar)
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
 let unsaved = false;       // há amostras recebidas desde a última exportação
+
 /* ============================ estatísticas ============================ */
 /* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
 const elapsedNow = () => (running && startedAt ? Date.now() - startedAt : elapsedFinal);
@@ -43,7 +47,8 @@ function parseAckConf(t) {
 
 function clearData() {
   DATA.click.length = 0; DATA.motion.length = 0;
-  stCounters = { total: 0, timeouts: 0, drops: 0 };
+  stCounters = emptyCounters();
+  lastSeq = 0;
   devInfo.order = 0; devInfo.stray = 0;
   unsaved = false;
 }

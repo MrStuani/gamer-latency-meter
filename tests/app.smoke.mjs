@@ -94,30 +94,95 @@ const wanted = new Set([...APP_SRC.matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]
 const ghost = [...wanted].filter((id) => !htmlIds.has(id));
 ok("todo $() existe no index.html", ghost.length === 0, ghost.join(", "));
 
-/* ---------- frames do firmware -> DATA ---------- */
+/* ---------- protocolo v2: pacotes como o firmware (proto.c) monta ----------
+   COBS(ver 2 | kind | len_lo | len_hi | payload | crc_lo | crc_hi) 0x00.
+   Encoder proprio do teste, conferido pelos mesmos vetores de tests/proto.test.c. */
+const crc16 = (b) => {
+  let c = 0xffff;
+  for (const x of b) { c ^= x << 8; for (let i = 0; i < 8; i++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; }
+  return c;
+};
+const cobs = (src) => {
+  const out = [0]; let ci = 0, code = 1;
+  src.forEach((x, i) => {
+    if (x === 0) { out[ci] = code; code = 1; ci = out.length; out.push(0); }
+    else { out.push(x); if (++code === 0xff && i + 1 < src.length) { out[ci] = code; code = 1; ci = out.length; out.push(0); } }
+  });
+  out[ci] = code;
+  return out;
+};
+const packet = (kind, payload) => {
+  const raw = [2, kind, payload.length & 0xff, payload.length >> 8, ...payload];
+  const c = crc16(raw);
+  return Uint8Array.from([...cobs([...raw, c & 0xff, c >> 8]), 0]);
+};
+const textPkt = (s) => packet(2, [...Buffer.from(s, "utf8")]);
 const frame = (type, mode, seq, lat) => {
   const b = new Uint8Array(20);
-  b[0] = 0xaa; b[1] = type; b[2] = mode; b[3] = 0;
+  b[0] = type; b[1] = mode; b[2] = 0; b[3] = 0;
   const dv = new DataView(b.buffer);
   dv.setUint32(4, seq, true); dv.setUint32(8, 0xffffff00, true);
   dv.setUint32(12, 0xfffffe00, true); dv.setUint32(16, lat, true);
-  return b;
+  return packet(1, [...b]);
 };
+ok("CRC16-CCITT-FALSE de 123456789", crc16([...Buffer.from("123456789")]) === 0x29b1, crc16([...Buffer.from("123456789")]).toString(16));
+ok("pacote igual ao do firmware (vetor do proto.test.c)",
+   Buffer.from(textPkt("#ACK START")).toString("hex") === "0402020a0d2341434b2053544152546175" + "00",
+   Buffer.from(textPkt("#ACK START")).toString("hex"));
+
+/* ---------- frames do firmware -> DATA ---------- */
 for (let i = 0; i < 50; i++) get("pump")(frame(0, 0, i + 1, 800000 + i * 1000));
-get("pump")(frame(1, 0, 999, 0));
-get("pump")(frame(3, 0, 1000, 0));
+get("pump")(frame(1, 0, 51, 0));
+get("pump")(frame(3, 0, 52, 0));
 ok("50 amostras no eixo click", get("DATA.click.length") === 50, get("DATA.click.length"));
 ok("eixo motion vazio", get("DATA.motion.length") === 0);
 const cnt = get("stCounters");
 ok("contadores total/timeouts/drops", cnt.total === 50 && cnt.timeouts === 1 && cnt.drops === 1, cnt);
 
 /* ---------- texto ASCII: #VER e #STAT alimentam devInfo ---------- */
-get("pump")(Buffer.from("#VER medidor-rp2350 v1.0.0\n", "utf8"));
-get("pump")(Buffer.from("#STAT run=1 mode=c ok=50 timeouts=1 drops=1 order=2 stray=4 hz=150000000\n", "utf8"));
+get("pump")(textPkt("#VER medidor-rp2350 v2.0.0"));
+get("pump")(textPkt("#STAT run=1 mode=c ok=50 timeouts=1 drops=1 order=2 stray=4 hz=150000000"));
 const dev = get("devInfo");
-ok("devInfo.ver", dev.ver === "medidor-rp2350 v1.0.0", dev.ver);
+ok("devInfo.ver", dev.ver === "medidor-rp2350 v2.0.0", dev.ver);
 ok("devInfo.hz", dev.hz === 150000000, dev.hz);
 ok("devInfo order/stray", dev.order === 2 && dev.stray === 4, dev);
+
+/* ---------- perda de bytes: custa so o pacote atingido ----------
+   O plano mediu, com os frames 0xAA, ate 190 amostras perdidas e 1 amostra
+   falsa por 1 byte perdido em 200 frames. */
+{
+  get("globalThis.__keepData = DATA.click.slice(); globalThis.__keepCnt = { ...stCounters }; globalThis.__keepDev = { ...devInfo }; clearData()");
+  const pk = [];
+  for (let i = 1; i <= 200; i++) pk.push(frame(0, 0, i, 1000000 + i));
+  const cut = pk[99];
+  pk[99] = Uint8Array.from([...cut.slice(0, 9), ...cut.slice(10)]);   /* some 1 byte do frame seq 100 */
+  const stream = Uint8Array.from(pk.flatMap((p) => [...p]));
+  for (let i = 0; i < stream.length; i += 7) get("pump")(stream.subarray(i, i + 7));   /* em pedacos */
+  const got = get("DATA.click");
+  ok("1 byte perdido em 200 frames custa 1 amostra", got.length === 199, got.length);
+  ok("nenhuma amostra falsa", got.every((s) => s.lat === 1000000 + s.seq) && !got.some((s) => s.seq === 100),
+     got.filter((s) => s.lat !== 1000000 + s.seq).slice(0, 3));
+  ok("perdido aparece no contador (seq faltando)", get("stCounters").lost === 1, get("stCounters"));
+  ok("pacote corrompido aparece no contador", get("stCounters").corrupt === 1, get("stCounters"));
+
+  get("clearData()");
+  get("pump")(Uint8Array.from([0x13, 0x37, 0xaa, 0x55, 0, ...frame(0, 0, 1, 1000001)]));
+  ok("lixo antes do primeiro 0x00 e descartado", get("DATA.click.length") === 1 && get("stCounters").corrupt === 1,
+     [get("DATA.click.length"), get("stCounters")]);
+  const one = frame(0, 0, 2, 1000002);
+  for (const x of one) get("pump")(Uint8Array.of(x));                 /* byte a byte */
+  ok("pacote recebido byte a byte", get("DATA.click.length") === 2, get("DATA.click.length"));
+
+  const nLog = cache.get("event-log").children.length;
+  get("pump")(Buffer.from("#VER medidor-rp2350 v1.1.0\n", "utf8"));
+  const first = cache.get("event-log").children[0];
+  ok("firmware antigo (frames 0xAA) avisa para regravar o Pico",
+     cache.get("event-log").children.length === nLog + 1 && first.className === "e" &&
+     String(first.textContent) === get("I18N.t")("log.oldFirmware", { ver: "medidor-rp2350 v1.1.0" }), String(first && first.textContent));
+  get("pump")(Buffer.from("#VER medidor-rp2350 v1.1.0\n", "utf8"));
+  ok("aviso de firmware antigo so uma vez", cache.get("event-log").children.length === nLog + 1);
+  get("rxBuf = new Uint8Array(0); clearData(); DATA.click.push(...globalThis.__keepData); Object.assign(stCounters, globalThis.__keepCnt); Object.assign(devInfo, globalThis.__keepDev)");
+}
 
 /* ---------- tiles de estatistica (numero segue o idioma) ---------- */
 get("refreshStats")();
@@ -194,7 +259,9 @@ ok("md eixo vazio", md.includes("sem amostras neste eixo"));
 const j = JSON.parse(json);
 ok("json schema", j.schema === "gamer-latency-meter/report@1", j.schema);
 ok("json language", j.language === "pt", j.language);
-ok("json firmware real", j.firmware === "medidor-rp2350 v1.0.0");
+ok("json firmware real", j.firmware === "medidor-rp2350 v2.0.0");
+ok("json conta perdidos e corrompidos", j.counters.lost === 0 && j.counters.corrupt === 0, j.counters);
+ok("txt mostra perdidos e corrompidos", /perdidos: 0.*corrompidos: 0/.test(txt), txt.match(/Descartados.*/)?.[0]);
 ok("json click n/p50", j.axes.click.samples === 50 && j.axes.click.stats.p50 === 824000, j.axes.click.stats);
 ok("json motion vazio", j.axes.motion.samples === 0 && j.axes.motion.stats === null);
 ok("json readings sem t0/t1", !("t0" in j.axes.click.readings[0]));
@@ -214,7 +281,7 @@ get("DATA.click").push({ seq: 1, lat: 1 });
 cache.get("btn-clear").onclick();
 ok("clear zera click", get("DATA.click.length") === 0);
 ok("clear zera contadores", get("stCounters").total === 0 && get("stCounters").timeouts === 0);
-ok("clear preserva firmware", get("devInfo.ver") === "medidor-rp2350 v1.0.0");
+ok("clear preserva firmware", get("devInfo.ver") === "medidor-rp2350 v2.0.0");
 ok("tiles vazios viram em dash",
    [get("refreshStats")(), ...["st-p50", "st-p95", "st-p99", "st-avg", "st-std"].map(tile)]
      .slice(1).every((v) => v === "\u2014"));
@@ -229,7 +296,7 @@ const sent = [];
 sandbox.__sentPush = (b) => sent.push(new TextDecoder().decode(b).trim());
 get("writer = { write: async (b) => __sentPush(b) }; port = {}; replyTimeoutMs = 50;");
 const tick = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-const feed = (s) => get("pump")(Buffer.from(s + "\n", "utf8"));
+const feed = (s) => get("pump")(textPkt(s));
 const logs = () => cache.get("event-log").children.map((li) => ({ cls: li.className, text: String(li.textContent) }));
 const confirms = [];
 let confirmAnswer = true;
