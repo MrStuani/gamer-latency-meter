@@ -18,7 +18,7 @@ edges with PIO state machines; a zero-dependency WebSerial web app
 > `ch32v307-usbhid-latency.hex`/`.bin` (v1.0.1+, flash with WCH-LinkE).
 
 <p align="center">
-  <img src="https://i.imgur.com/9iGAsh1.jpeg" alt="Full setup: CH32V307 + Pico 2 measuring the latency of a gaming mouse" width="700">
+  <img src="docs/img/setup.jpg" alt="Full setup: CH32V307 + Pico 2 measuring the latency of a gaming mouse" width="700">
   <br>
   <sub>Measurement rig: CH32V307 (translator) + Pico 2 (timestamper) + mouse under test</sub>
 </p>
@@ -172,12 +172,12 @@ request (GitHub Actions, `.github/workflows/ci.yml`).
 ## Wiring (Pico 2)
 
 <p align="center">
-  <img src="https://i.imgur.com/8KiXe5A.jpeg" alt="Perfboard build: Pico 2 and CH32V307 connected with jumper wires" width="600">
+  <img src="docs/img/perfboard.jpg" alt="Perfboard build: Pico 2 and CH32V307 connected with jumper wires" width="600">
   <br>
   <sub>Perfboard build: Pico 2 (red) and CH32V307 (black)</sub>
 </p>
 <p align="center">
-  <img src="https://i.imgur.com/8Y5WN7X.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
+  <img src="docs/img/wiring.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
 </p>
 
 | Pico 2 pin | Signal | Connects to |
