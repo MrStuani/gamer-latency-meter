@@ -6,6 +6,9 @@
  *   PA0 — click level (HIGH = pressed)
  *   PA1 — motion pulse (TIM2 CH2 one-shot, ~10us, 100% hardware)
  *   PA2 — ISR debug toggle (measure ISR duration on oscilloscope)
+ *   PA4 — status LED (off = not enumerated, blink = real USB IN errors,
+ *         solid = polling healthy; a NAK from an idle mouse is not an error)
+ *   PA5 — click LED, bit-exact copy of PA0 in the same atomic write
  */
 
 #include "usb_host_config.h"
@@ -17,6 +20,16 @@
 #define PIN_CLICK       GPIO_Pin_0
 #define PIN_MOTION      GPIO_Pin_1
 #define PIN_DEBUG       GPIO_Pin_2
+/* Status LED: decided by the 10 ms main loop, the 8 kHz ISR only publishes
+   g_usb_err. */
+#define PIN_LED_STATUS  GPIO_Pin_4
+/* Click LED: rides in the SAME atomic write as PA0, so it is bit-exact with
+   it — no extra delay, no extra bus cycle on the 8 kHz path. Wire the anode
+   to the pin and the cathode through a resistor to GND (active high, same as
+   the click level). */
+#define PIN_LED_CLICK   GPIO_Pin_5
+#define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
+#define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
 /* Boot-keyboard report is 8 bytes (modifier, reserved, 6 keycodes); it sizes
    s_hid_buf and bounds the key scan loop. */
@@ -77,6 +90,12 @@ volatile uint8_t g_det_n       = 0;   /* consecutive equal cands       */
    window elapses so plugging a mouse provokes nothing on the scope. */
 volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
 
+/* A real USB IN transfer failed (a NAK does not count: that is a mouse sitting
+   still, and the firmware already treats >100 ms without data as "idle").
+   Written only inside the failure branch of the ISR, so the 8 kHz success path
+   gains no instruction at all. The 10 ms loop consumes and clears it. */
+volatile uint8_t g_usb_err = 0;
+
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
 static uint8_t s_ep_toggle = 0;
 
@@ -84,18 +103,20 @@ static uint8_t s_ep_toggle = 0;
    are already defined in ch32v30x_usbhs_host.h (guarded by DEF_USB_GEN_ENUM_CMD) */
 
 /******************************************************************************/
-/* GPIO Init — PA0/PA2 output, PA1 alternate function (TIM2 CH2) */
+/* GPIO Init — PA0/PA2/PA4/PA5 output, PA1 alternate function (TIM2 CH2) */
 static void GPIO_Init_All(void)
 {
     GPIO_InitTypeDef GPIO_InitStructure = {0};
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
 
-    GPIO_InitStructure.GPIO_Pin = PIN_CLICK | PIN_DEBUG;
+    GPIO_InitStructure.GPIO_Pin = PIN_CLICK | PIN_DEBUG | PIN_LED_STATUS | PIN_LED_CLICK;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;
     GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
     GPIO_Init(GPIOA, &GPIO_InitStructure);
     GPIO_ResetBits(GPIOA, PIN_CLICK);
     GPIO_ResetBits(GPIOA, PIN_DEBUG);
+    /* Both LEDs start dark: nothing is enumerated yet. */
+    GPIO_ResetBits(GPIOA, PIN_LED_STATUS | PIN_LED_CLICK);
 
     GPIO_InitStructure.GPIO_Pin = PIN_MOTION;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;
@@ -188,7 +209,7 @@ void TIM3_IRQHandler(void)
     uint8_t s = USBHSH_GetEndpData(
         Ctl.Interface[0].InEndpAddr[0],
         &Ctl.Interface[0].InEndpTog[0],
-        s_hid_buf, &len);
+        s_hid_buf, sizeof(s_hid_buf), &len);
 
     if (s == ERR_SUCCESS)
     {
@@ -330,19 +351,19 @@ void TIM3_IRQHandler(void)
                 if (buttons)
                 {
                     if (!g_button_state)
-                        GPIOA->BSHR = PIN_CLICK;
+                        CLICK_OUT_HIGH();
                     g_button_state = 1;
                 }
                 else
                 {
                     if (g_button_state)
-                        GPIOA->BCR = PIN_CLICK;
+                        CLICK_OUT_LOW();
                     g_button_state = 0;
                 }
             }
             else if (g_button_state)
             {
-                GPIOA->BCR = PIN_CLICK;
+                CLICK_OUT_LOW();
                 g_button_state = 0;
             }
 
@@ -392,28 +413,32 @@ void TIM3_IRQHandler(void)
                 if (any_key)
                 {
                     if (!g_button_state)
-                        GPIOA->BSHR = PIN_CLICK;
+                        CLICK_OUT_HIGH();
                     g_button_state = 1;
                 }
                 else
                 {
                     if (g_button_state)
-                        GPIOA->BCR = PIN_CLICK;
+                        CLICK_OUT_LOW();
                     g_button_state = 0;
                 }
             }
             else if (g_button_state)
             {
-                GPIOA->BCR = PIN_CLICK;
+                CLICK_OUT_LOW();
                 g_button_state = 0;
             }
         }
     }
     else
     {
+        /* NAK is the normal state of an idle mouse, not a fault. This test sits
+           outside the #if on purpose: it is what separates "idle" from "broken"
+           for the status LED, and HID_CDC_DIAG is 0 in the shipped build. */
+        uint8_t idle_nak = (s == (USB_PID_NAK | ERR_USB_TRANSFER));
 #if HID_CDC_DIAG
         g_diag_age++;
-        if (s == (uint8_t)(USB_PID_NAK | ERR_USB_TRANSFER))
+        if (idle_nak)
             g_diag_nak++;
         else
         {
@@ -421,6 +446,9 @@ void TIM3_IRQHandler(void)
             g_diag_last_err = s;
         }
 #endif
+        if (!idle_nak)
+            g_usb_err = 1;
+
 
         if (s == (USB_PID_STALL | ERR_USB_TRANSFER))
         {
@@ -468,80 +496,27 @@ static void HID_SetReportLayout(uint8_t boot_protocol)
 }
 
 /******************************************************************************/
-/* Minimal Configuration Descriptor parser — find HID interface + IN endpoint */
+/* Pick the HID interface to poll (mouse preferred over keyboard, see
+   HID_FindBootInterface) and copy it into Ctl.Interface[0]. */
 static uint8_t Find_HID_EP_In(uint8_t *buf, uint16_t len)
 {
-    uint16_t i = 0;
+    hid_intf_t it;
 
-    while (i + 1 < len)
-    {
-        uint8_t dlen  = buf[i];
-        uint8_t dtype = buf[i + 1];
-        if (dlen == 0 || i + dlen > len) break;
+    if (HID_FindBootInterface(buf, len, &it) != HID_PARSE_OK)
+        return ERR_USB_UNSUPPORT;
 
-        if (dtype == 0x04)
-        {
-            PUSB_ITF_DESCR itf = (PUSB_ITF_DESCR)&buf[i];
-
-            if (itf->bInterfaceClass == 0x03 &&
-                itf->bInterfaceProtocol >= 1 &&
-                itf->bInterfaceProtocol <= 2)
-            {
-                Ctl.Interface[0].Type =
-                    (itf->bInterfaceProtocol == 1) ? DEC_KEY : DEC_MOUSE;
-                Ctl.Interface[0].IntfNum = itf->bInterfaceNumber;
-
-                uint16_t j = i + dlen;
-                while (j + 1 < len)
-                {
-                    uint8_t elen  = buf[j];
-                    uint8_t etype = buf[j + 1];
-                    if (elen == 0 || j + elen > len) break;
-                    if (etype == 0x04) break;
-
-                    if (etype == DEF_DECR_HID)
-                    {
-                        /* HID descriptor: bLength, bType, bcdHID(2), bCountry,
-                           bNumDescriptors, bClassDescType(0x22),
-                           wDescriptorLength(2) — bytes 7 and 8. */
-                        if (elen >= 9)
-                        {
-                            Ctl.Interface[0].ReportDescLen =
-                                (uint16_t)buf[j + 7] |
-                                ((uint16_t)buf[j + 8] << 8);
-                        }
-                        j += elen;
-                        continue;
-                    }
-
-                    if (etype == 0x05)
-                    {
-                        PUSB_ENDP_DESCR ep = (PUSB_ENDP_DESCR)&buf[j];
-                        if (ep->bEndpointAddress & 0x80)
-                        {
-                            Ctl.Interface[0].InEndpAddr[0] =
-                                ep->bEndpointAddress & 0x0F;
-                            Ctl.Interface[0].InEndpSize[0] =
-                                ep->wMaxPacketSizeL |
-                                ((uint16_t)ep->wMaxPacketSizeH << 8);
-                            Ctl.Interface[0].InEndpInterval[0] =
-                                ep->bInterval;
-                            Ctl.Interface[0].InEndpNum = 1;
-                            /* Ctl.InterfaceNum is set by Enumerate_Device only
-                               at the very end, so the 8 kHz ISR does not poll
-                               the IN endpoint while EP0 control transfers
-                               (SET_PROTOCOL/SET_IDLE/GET_DESCRIPTOR) are still
-                               in flight (they share the same host controller). */
-                            return ERR_SUCCESS;
-                        }
-                    }
-                    j += elen;
-                }
-            }
-        }
-        i += dlen;
-    }
-    return ERR_USB_UNSUPPORT;
+    Ctl.Interface[0].Type              = (it.type == HID_INTF_KEYBOARD) ? DEC_KEY : DEC_MOUSE;
+    Ctl.Interface[0].IntfNum           = it.intf_num;
+    Ctl.Interface[0].ReportDescLen     = it.report_desc_len;
+    Ctl.Interface[0].InEndpAddr[0]     = it.ep_addr;
+    Ctl.Interface[0].InEndpSize[0]     = it.ep_size;
+    Ctl.Interface[0].InEndpInterval[0] = it.ep_interval;
+    Ctl.Interface[0].InEndpNum         = 1;
+    /* Ctl.InterfaceNum is set by Enumerate_Device only at the very end, so the
+       8 kHz ISR does not poll the IN endpoint while EP0 control transfers
+       (SET_PROTOCOL/SET_IDLE/GET_DESCRIPTOR) are still in flight (they share
+       the same host controller). */
+    return ERR_SUCCESS;
 }
 
 /******************************************************************************/
@@ -553,6 +528,10 @@ static uint8_t Enumerate_Device(void)
     uint16_t len;
     uint16_t i;
     uint8_t cfg_val;
+
+    /* Start from a clean interface table: a previous failed attempt may have
+       filled part of it. The ISR is idle here (Ctl.InterfaceNum == 0). */
+    memset(&Ctl, 0, sizeof(Ctl));
 
 RETRY:
     Delay_Ms(100);
@@ -643,7 +622,7 @@ RETRY:
         {
             if (HID_GetReportDescr(Dev.bEp0MaxPks, Ctl.Interface[0].IntfNum,
                                    rdesc_buf, want, &len) == ERR_SUCCESS
-                && HID_ParseMouseLayout(rdesc_buf, len, &layout) == ERR_SUCCESS)
+                && HID_ParseMouseLayout(rdesc_buf, len, &layout) == HID_PARSE_OK)
             {
                 rdesc_ok = 1;
             }
@@ -705,6 +684,65 @@ RETRY:
 }
 
 /******************************************************************************/
+/* Status LED (PA4) — decided here, in the 10 ms loop, never in the ISR
+ *
+ *   dark            nothing enumerated (or unplugged)
+ *   blinking 200 ms a real USB IN error happened; a single lost packet
+ *                   blinks once and then goes back to solid on its own, and
+ *                   sustained errors keep it blinking because every failing
+ *                   poll re-arms it
+ *   solid           enumerated and polling healthy — a mouse sitting still
+ *                   NAKs forever, which is healthy, so this stays solid with
+ *                   no mouse movement
+ *
+ * A frozen mouse is indistinguishable from an idle one over HID (both just
+ * NAK). The click LED on PA5 is the data-path proof: click and it lights. */
+#define LED_BLINK_TICKS  20   /* 200 ms at 10 ms per loop */
+static void LED_Status_Update(void)
+{
+    static uint16_t blink = 0;
+    static uint8_t  lit   = 1;
+
+    if (g_usb_err)
+    {
+        g_usb_err = 0;
+        blink = LED_BLINK_TICKS;
+    }
+
+    if (Dev.bStatus != ROOT_DEV_SUCCESS)
+    {
+        GPIO_ResetBits(GPIOA, PIN_LED_STATUS);
+        blink = 0;
+        lit   = 1;
+        return;
+    }
+
+    if (blink)
+    {
+        lit = !lit;
+        if (--blink == 0) lit = 1;   /* solid again, no further blinking */
+    }
+
+    if (lit) GPIO_SetBits(GPIOA, PIN_LED_STATUS);
+    else     GPIO_ResetBits(GPIOA, PIN_LED_STATUS);
+}
+
+/******************************************************************************/
+/* Enumeration retry
+ *
+ * USBHSH_CheckRootHubPortStatus reports ROOT_DEV_CONNECTED only on an attach
+ * EVENT. When enumeration fails with the device still plugged in (flaky EP0,
+ * slow device, or no device at power-up and one plugged later), no new event
+ * comes, so the main loop also retries every ENUM_RETRY_TICKS while the port
+ * still sees a device attached. */
+#define ENUM_RETRY_TICKS  100   /* 1 s at 10 ms per loop */
+
+static uint8_t Port_Attached(void)
+{
+    return (USBHSH->MIS_ST & USBHS_UMS_DEV_ATTACH) != 0;
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -725,12 +763,15 @@ int main(void)
     printf("CH32V307 USB HID 8kHz Latency (CDC debug)\r\n");
     printf("Clk: %lu MHz\r\n", (unsigned long)(SystemCoreClock / 1000000));
 
+    uint8_t  need_enum   = 0;
+    uint16_t retry_ticks = 0;
+
     printf("Enumerating...\r\n");
     uint8_t s = Enumerate_Device();
     if (s == ERR_SUCCESS)
     {
         g_click_armed = 0;
-        GPIO_ResetBits(GPIOA, PIN_CLICK);
+        CLICK_OUT_LOW();
 #if HID_CDC_DIAG
         g_diag_ok = 0; g_diag_nak = 0; g_diag_err = 0;
         g_diag_last_err = 0; g_diag_age = 0;
@@ -748,16 +789,17 @@ int main(void)
     }
     else
     {
-        printf("FAIL: 0x%x\r\n", s);
-        while(1);
+        /* No device, or it failed to enumerate: keep running and wait for one
+           (the main loop retries) instead of hanging until a power cycle. */
+        printf("No device (0x%x), waiting for one...\r\n", s);
+        need_enum   = 1;
+        retry_ticks = ENUM_RETRY_TICKS;
     }
 
     TIM2_Motion_Init(10);
     TIM3_Init_8KHz();
 
     printf("Running @ 8kHz\r\n");
-
-    uint8_t need_enum = 0;
 
     while (1)
     {
@@ -777,15 +819,17 @@ int main(void)
 #endif
 g_button_state = 0;
                 g_click_armed = 0;
-                GPIO_ResetBits(GPIOA, PIN_CLICK);
+                CLICK_OUT_LOW();
 
             /* Stop motion timer and force its output LOW (idle) */
             TIM2->CTLR1 &= ~TIM_CEN;
             TIM2->SWEVGR |= TIM_UG;
 
-            need_enum = 1;
+            need_enum   = 1;
+            retry_ticks = 0;
         }
-        else if ((status == ROOT_DEV_CONNECTED) && need_enum)
+        else if (need_enum &&
+                 ((status == ROOT_DEV_CONNECTED) || ((retry_ticks == 0) && Port_Attached())))
         {
             printf("Device detected, re-enumerating...\r\n");
             s = Enumerate_Device();
@@ -794,7 +838,7 @@ g_button_state = 0;
                 need_enum = 0;
                 Dev.bStatus = ROOT_DEV_SUCCESS;
                 g_click_armed = 0;
-                GPIO_ResetBits(GPIOA, PIN_CLICK);
+                CLICK_OUT_LOW();
 #if HID_CDC_DIAG
                 g_diag_ok = 0; g_diag_nak = 0; g_diag_err = 0;
                 g_diag_last_err = 0; g_diag_age = 0;
@@ -808,9 +852,12 @@ g_button_state = 0;
             else
             {
                 printf("Re-enum failed 0x%x, retrying...\r\n", s);
-                Delay_Ms(100);
+                retry_ticks = ENUM_RETRY_TICKS;
             }
         }
+        if (retry_ticks) retry_ticks--;
+
+        LED_Status_Update();
 
         Delay_Ms(10);
         CDC_Flush();
