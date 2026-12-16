@@ -115,8 +115,16 @@ ok("csv 2 unidades", out.csv.includes('"sample","seq","latency_us"') &&
    out.csv.match(/"sample","seq".*/g));
 ok("csv 2 blocos",   (out.csv.match(/"sample","seq"/g) || []).length === 2);
 ok("csv sem ns cru", !out.csv.includes("lat_ns") && !out.csv.includes("t0_ts"));
-const dataRows = out.csv.split("\n").filter((l) => /^\d+,\d+\.\d\d$/.test(l));
+const dataRows = out.csv.split("\n").filter((l) => /^\d+,\d+,\d+\.\d\d$/.test(l));
 ok("csv linhas de dados", dataRows.length === 7, dataRows.length);
+/* Toda linha de dados tem as mesmas 3 colunas do cabecalho (sample, seq, latency). */
+const csvTable = out.csv.split("\n").filter((l) => l && !l.startsWith("#") && !l.startsWith("\ufeff#"));
+ok("csv toda linha com 3 colunas", csvTable.length === 9 && csvTable.every((l) => l.split(",").length === 3),
+   csvTable.filter((l) => l.split(",").length !== 3));
+/* sample = posicao no bloco (1..n); seq = numero do firmware, que nao comeca em 1. */
+const gap = Report.build({ data: { click: [{ seq: 7, lat: 1000 }, { seq: 9, lat: 2000 }] } });
+ok("csv sample e seq separados", gap.csv.includes("\n1,7,1.00\n") && gap.csv.includes("\n2,9,2.00\n"),
+   gap.csv.split("\n").filter((l) => /^\d/.test(l)));
 ok("csv config",     out.csv.includes("# Config:"), out.csv.split("\n").slice(0, 8));
 ok("csv sem rotulo vazio", !/^# :/m.test(out.csv), out.csv.match(/^# :.*/m)?.[0]);
 ok("csv comentario de resumo por eixo",
@@ -152,7 +160,7 @@ ok("1 eixo no txt",   one.txt.includes("CLICK (T1_CLICK)") && one.txt.includes("
    one.txt.match(/MOTION[\s\S]{0,80}/)?.[0]);
 ok("1 eixo no json",  JSON.parse(one.json).axes.motion.samples === 0);
 eq("1 eixo stats",    JSON.parse(one.json).axes.motion.stats, null);
-ok("sub-ms usa us",   one.csv.includes('"sample","seq","latency_us"') && one.csv.includes("1,1.00"),
+ok("sub-ms usa us",   one.csv.includes('"sample","seq","latency_us"') && one.csv.includes("\n1,1,1.00\n"),
    one.csv.match(/".*","seq".*/)?.[0]);
 ok("1 eixo sem seq",  !one.txt.includes("1,0.00"));
 
@@ -183,7 +191,7 @@ eq("4000 samples count", JSON.parse(bigOut.json).axes.click.samples, 4000);
 /* Só o schema de dados é fixo em inglês; os rótulos humanos ficam nas linhas #.
    Uma tabela pt sintética basta para provar a separação — a paridade real das
    chaves é garantida por tests/i18n.test.mjs. */
-const dataLines = (csv) => csv.split("\n").filter((l) => /^"sample"/.test(l) || /^\d+,\d+\.\d\d$/.test(l));
+const dataLines = (csv) => csv.split("\n").filter((l) => /^"sample"/.test(l) || /^\d+,\d+,\d+\.\d\d$/.test(l));
 globalThis.I18N_STRINGS = {
   en: {},
   pt: {
@@ -205,8 +213,8 @@ ok("csv: metadados diferem por idioma",
    out.csv.includes("# Summary:") && outPt.csv.includes("# Resumo:") &&
    out.csv.includes("# axis: CLICK") && outPt.csv.includes("# eixo: CLIQUE"),
    [out.csv.match(/^# (Summary|axis).*/m)?.[0], outPt.csv.match(/^# (Resumo|eixo).*/m)?.[0]]);
-ok("csv: numero cru mantem ponto em pt", outPt.csv.includes("412,412.00") || outPt.csv.includes(",412.00"),
-   outPt.csv.match(/^\d+,\d+\.\d\d$/m)?.[0]);
+ok("csv: numero cru mantem ponto em pt", outPt.csv.includes("\n1,1,412.00\n"),
+   outPt.csv.match(/^\d+,\d+,\d+\.\d\d$/m)?.[0]);
 ok("txt: separador decimal segue o idioma", out.txt.includes("412.0 µs") &&
    outPt.txt.includes("412,0 µs"), [out.txt.match(/.*412\.0.*/)?.[0], outPt.txt.match(/.*412,0.*/)?.[0]]);
 ok("json: display localizado, numero cru em ns", JSON.parse(outPt.json).axes.click.display.min === "412,0 µs" &&

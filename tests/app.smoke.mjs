@@ -175,7 +175,7 @@ ok("csv bloco do eixo vazio sem header",
    O que não pode sobrar é a VÍRGULA COMO SEPARADOR de item: o " · " mantem a
    linha em uma coluna só, para o Excel não deslocar o cabecalho de 3 colunas. */
 ok("csv sem virgula como separador", !/^# .*, /m.test(enc), enc.match(/^# .*, /m)?.[0]);
-ok("csv dado cru com ponto", /^1,800\.00$/m.test(enc), enc.match(/^\d+,\d+\.\d\d$/m)?.[0]);
+ok("csv dado cru com ponto", /^1,1,800\.00$/m.test(enc), enc.match(/^\d+,\d+,\d+\.\d\d$/m)?.[0]);
 ok("csv sem t0/t1/ns", !csv.includes("t0_ts") && !csv.includes("lat_ns"));
 ok("csv sem aspas em comentario", !enc.split("\n").filter((l) => l.startsWith("#")).some((l) => l.includes('"')));
 
