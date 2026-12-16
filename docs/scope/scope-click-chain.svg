@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 470" width="840" height="470" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
+<defs><filter id="glow" x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<clipPath id="sweep"><rect x="64" y="56" height="340" width="0"><animate attributeName="width" values="0;700;700" keyTimes="0;0.55;1" dur="6s" repeatCount="indefinite"/></rect></clipPath><clipPath id="grid"><rect x="64" y="58" width="700" height="336"/></clipPath></defs>
+<rect width="840" height="470" rx="14" fill="#0b0f14"/>
+<rect x="64" y="58" width="700" height="336" fill="#05080c" stroke="#263241"/>
+<line x1="134" y1="58" x2="134" y2="394" stroke="#18222e"/>
+<line x1="204" y1="58" x2="204" y2="394" stroke="#18222e"/>
+<line x1="274" y1="58" x2="274" y2="394" stroke="#18222e"/>
+<line x1="344" y1="58" x2="344" y2="394" stroke="#18222e"/>
+<line x1="414" y1="58" x2="414" y2="394" stroke="#18222e"/>
+<line x1="484" y1="58" x2="484" y2="394" stroke="#18222e"/>
+<line x1="554" y1="58" x2="554" y2="394" stroke="#18222e"/>
+<line x1="624" y1="58" x2="624" y2="394" stroke="#18222e"/>
+<line x1="694" y1="58" x2="694" y2="394" stroke="#18222e"/>
+<line x1="64" y1="100" x2="764" y2="100" stroke="#18222e"/>
+<line x1="64" y1="142" x2="764" y2="142" stroke="#18222e"/>
+<line x1="64" y1="184" x2="764" y2="184" stroke="#18222e"/>
+<line x1="64" y1="226" x2="764" y2="226" stroke="#18222e"/>
+<line x1="64" y1="268" x2="764" y2="268" stroke="#18222e"/>
+<line x1="64" y1="310" x2="764" y2="310" stroke="#18222e"/>
+<line x1="64" y1="352" x2="764" y2="352" stroke="#18222e"/>
+<line x1="414.0" y1="58" x2="414.0" y2="394" stroke="#243142" stroke-dasharray="2 4"/>
+<text x="64" y="30" fill="#e2e8f0" font-size="16" font-weight="700">Pico · one click: T0 → T1_CLICK</text>
+<text x="764" y="50" fill="#94a3b8" font-size="12.5" text-anchor="end">500 µs/div · 2 V/div · trigger CH1 ↓</text>
+<g transform="translate(512,14)"><rect width="252" height="22" rx="4" fill="#3b0d0d" stroke="#f87171"/><text x="126" y="15" fill="#fca5a5" font-size="11.5" text-anchor="middle">PREVIEW · illustrative, not a capture</text></g>
+<rect x="64" y="406" width="102.60000000000001" height="22" rx="4" fill="none" stroke="#f5d90a"/><text x="72" y="421" fill="#f5d90a" font-size="12">CH1  T0 / GP2</text>
+<rect x="176.60000000000002" y="406" width="145.8" height="22" rx="4" fill="none" stroke="#22d3ee"/><text x="184.60000000000002" y="421" fill="#22d3ee" font-size="12">CH2  T1_CLICK / GP3</text>
+<rect x="332.40000000000003" y="406" width="167.4" height="22" rx="4" fill="none" stroke="#e879f9"/><text x="340.40000000000003" y="421" fill="#e879f9" font-size="12">CH3  PA2 (8 kHz polls)</text>
+<path d="M50,161.2 L60,167.2 L50,173.2Z" fill="#f5d90a"/><text x="46" y="171.2" fill="#f5d90a" font-size="12" text-anchor="end">1</text>
+<path d="M50,270.4 L60,276.4 L50,282.4Z" fill="#22d3ee"/><text x="46" y="280.4" fill="#22d3ee" font-size="12" text-anchor="end">2</text>
+<path d="M50,371.2 L60,377.2 L50,383.2Z" fill="#e879f9"/><text x="46" y="381.2" fill="#e879f9" font-size="12" text-anchor="end">3</text>
+<path d="M64.0,91.6 L106.0,91.6 L106.0,167.2 L764.0,167.2" fill="none" stroke="#f5d90a" stroke-width="2" stroke-linejoin="round" filter="url(#glow)" clip-path="url(#sweep)" />
+<path d="M64.0,377.2 L68.9,377.2 L68.9,339.4 L71.3,339.4 L71.3,377.2 L86.4,377.2 L86.4,339.4 L88.8,339.4 L88.8,377.2 L103.9,377.2 L103.9,339.4 L106.4,339.4 L106.4,377.2 L121.4,377.2 L121.4,339.4 L123.9,339.4 L123.9,377.2 L138.9,377.2 L138.9,339.4 L141.3,339.4 L141.3,377.2 L156.4,377.2 L156.4,339.4 L158.8,339.4 L158.8,377.2 L173.9,377.2 L173.9,339.4 L176.3,339.4 L176.3,377.2 L191.4,377.2 L191.4,339.4 L193.8,339.4 L193.8,377.2 L208.9,377.2 L208.9,339.4 L211.4,339.4 L211.4,377.2 L226.4,377.2 L226.4,339.4 L228.9,339.4 L228.9,377.2 L243.9,377.2 L243.9,339.4 L246.4,339.4 L246.4,377.2 L261.4,377.2 L261.4,339.4 L263.9,339.4 L263.9,377.2 L278.9,377.2 L278.9,339.4 L281.4,339.4 L281.4,377.2 L296.4,377.2 L296.4,339.4 L298.9,339.4 L298.9,377.2 L313.9,377.2 L313.9,339.4 L316.4,339.4 L316.4,377.2 L331.4,377.2 L331.4,339.4 L333.9,339.4 L333.9,377.2 L348.9,377.2 L348.9,339.4 L351.4,339.4 L351.4,377.2 L366.4,377.2 L366.4,339.4 L368.9,339.4 L368.9,377.2 L383.9,377.2 L383.9,339.4 L386.4,339.4 L386.4,377.2 L401.4,377.2 L401.4,339.4 L403.9,339.4 L403.9,377.2 L418.9,377.2 L418.9,339.4 L421.4,339.4 L421.4,377.2 L436.4,377.2 L436.4,339.4 L438.9,339.4 L438.9,377.2 L453.9,377.2 L453.9,339.4 L456.4,339.4 L456.4,377.2 L471.4,377.2 L471.4,339.4 L473.9,339.4 L473.9,377.2 L488.9,377.2 L488.9,339.4 L491.4,339.4 L491.4,377.2 L506.4,377.2 L506.4,339.4 L508.9,339.4 L508.9,377.2 L523.9,377.2 L523.9,339.4 L526.4,339.4 L526.4,377.2 L541.4,377.2 L541.4,339.4 L543.9,339.4 L543.9,377.2 L558.9,377.2 L558.9,339.4 L561.4,339.4 L561.4,377.2 L576.4,377.2 L576.4,339.4 L578.9,339.4 L578.9,377.2 L593.9,377.2 L593.9,339.4 L596.4,339.4 L596.4,377.2 L611.4,377.2 L611.4,339.4 L613.9,339.4 L613.9,377.2 L628.9,377.2 L628.9,339.4 L631.4,339.4 L631.4,377.2 L646.4,377.2 L646.4,339.4 L648.9,339.4 L648.9,377.2 L663.9,377.2 L663.9,339.4 L666.4,339.4 L666.4,377.2 L681.4,377.2 L681.4,339.4 L683.9,339.4 L683.9,377.2 L698.9,377.2 L698.9,339.4 L701.4,339.4 L701.4,377.2 L716.4,377.2 L716.4,339.4 L718.9,339.4 L718.9,377.2 L733.9,377.2 L733.9,339.4 L736.4,339.4 L736.4,377.2 L751.4,377.2 L751.4,339.4 L753.9,339.4 L753.9,377.2 L764.0,377.2" fill="none" stroke="#e879f9" stroke-width="1.2" opacity="0.8" clip-path="url(#sweep)"/>
+<path d="M64.0,276.4 L402.2,276.4 L402.2,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;0.35;0.35" keyTimes="0;0.000;0.020;0.167;1" dur="12.0s" repeatCount="indefinite"/></path>
+<path d="M64.0,276.4 L437.2,276.4 L437.2,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;0.35;0.35" keyTimes="0;0.167;0.187;0.333;1" dur="12.0s" repeatCount="indefinite"/></path>
+<path d="M64.0,276.4 L419.7,276.4 L419.7,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;0.35;0.35" keyTimes="0;0.333;0.353;0.500;1" dur="12.0s" repeatCount="indefinite"/></path>
+<path d="M64.0,276.4 L454.7,276.4 L454.7,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;0.35;0.35" keyTimes="0;0.500;0.520;0.667;1" dur="12.0s" repeatCount="indefinite"/></path>
+<path d="M64.0,276.4 L384.7,276.4 L384.7,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;0.35;0.35" keyTimes="0;0.667;0.687;0.833;1" dur="12.0s" repeatCount="indefinite"/></path>
+<path d="M64.0,276.4 L419.7,276.4 L419.7,200.8 L764.0,200.8" fill="none" stroke="#22d3ee" stroke-width="2" filter="url(#glow)" opacity="0"><animate attributeName="opacity" values="0;0;1;1;1" keyTimes="0;0.833;0.853;1.000;1" dur="12.0s" repeatCount="indefinite"/></path>
+<line x1="106.0" y1="58" x2="106.0" y2="394" stroke="#4ade80" stroke-dasharray="5 4" opacity="0.85"/><text x="110.0" y="74.8" fill="#4ade80" font-size="11.5">T0: action</text>
+<line x1="419.7" y1="58" x2="419.7" y2="394" stroke="#4ade80" stroke-dasharray="5 4" opacity="0.85"/><text x="423.7" y="74.8" fill="#4ade80" font-size="11.5">T1: PA0 rises on a poll</text>
+<path d="M106.0,213.4 L419.7,213.4" stroke="#4ade80" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/><path d="M112.0,209.4 L106.0,213.4 L112.0,217.4 M413.7,209.4 L419.7,213.4 L413.7,217.4" fill="none" stroke="#4ade80" stroke-width="1.5"/><text x="262.9" y="206.4" fill="#4ade80" font-size="12" text-anchor="middle">Δt = what the app reports</text>
+<text x="358.0" y="333.1" fill="#e879f9" font-size="11.5">each poll is a chance to see the click: steps of 125 µs</text>
+<rect x="64" y="426" width="700" height="32" rx="6" fill="#0f1720" stroke="#263241"/>
+<text x="76" y="448" fill="#4ade80" font-size="13">Δt ≈ 2.31 ms</text>
+<text x="183.6" y="448" fill="#f5d90a" font-size="13">scope Δt = app sample (±1 poll)</text>
+<text x="439.4" y="448" fill="#22d3ee" font-size="13">persistence: 6 clicks</text>
+</svg>

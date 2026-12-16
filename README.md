@@ -49,9 +49,10 @@ firmware used ~10&nbsp;µs; the value on your board is whatever the scope
 shows). To remove it
 from your own numbers:
 
-1. Probe `PA2` (the firmware's debug toggle) and the `T1` pin on a scope, and
-   measure how long after the `PA2` edge `PA1` rises — that is your translator
-   offset, per board.
+1. Probe `PA2` (high while the poll ISR runs) and the `T1` pin on a scope, and
+   measure how long after the `PA2` rising edge `PA1` rises — that is your
+   translator offset, per board: the ISR's USB IN transfer and decode plus the
+   ~1&nbsp;µs timer tick (see the [scope previews](#what-a-scope-should-show-previews)).
 2. Subtract it from the motion-axis results, and add back the poll
    quantization (±~125&nbsp;µs) as an uncertainty term.
 3. A "click to pulse" measurement on the scope should match what the app reports
@@ -216,6 +217,46 @@ datasheet** (the pin is often called `MOT` / `MO` / `MOTION` — exact name vari
 by sensor family) or an **oscilloscope**: probe the sensor's pads while moving
 the mouse until you see the pulse train.
 
+### What a scope should show (previews)
+
+> These are **animated previews of the expected traces**, drawn from the
+> firmware's logic — **not captures**. Timings marked "design" or left as a
+> label (USB IN + parse, ISR width) are what you measure on your own board.
+
+**1 — One probe on `PA2`: the 8&nbsp;kHz poll.** `PA2` goes high when the
+CH32's poll ISR starts and low when it ends. The period must read
+**125&nbsp;µs (8&nbsp;kHz)**; the pulse width is how long that poll's ISR took
+and changes from poll to poll. A single-channel scope is enough here.
+
+<p align="center"><img src="docs/scope/scope-pa2-poll.svg" alt="Preview: PA2 pulses every 125 µs, width = ISR time" width="760"></p>
+
+**2 — `PA2` + `PA1`: the motion offset.** Move the mouse and trigger on `PA1`.
+From the `PA2` rising edge (A) to the `PA1` rising edge (B) you see the ISR's
+USB IN transfer and decode, then **1 timer tick (~1&nbsp;µs by design)** before
+the 10&nbsp;µs pulse. The dashed ghost is the older firmware (10 ticks,
+~10&nbsp;µs). This B−A is the per-board offset from
+[What this measures](#what-this-measures--and-what-it-doesnt). Needs two
+channels (or a logic analyzer).
+
+<p align="center"><img src="docs/scope/scope-motion-offset.svg" alt="Preview: PA2 rising, then PA1 rising after USB IN + parse + 1 tick, 10 µs wide" width="760"></p>
+
+**3 — `T0` + `T1_CLICK` (+ `PA2`): one click end to end.** Trigger on the `T0`
+falling edge. `T1_CLICK` (`PA0` → `GP3`) rises on one of the CH32's polls, so
+with persistence the rising edges land on a 125&nbsp;µs grid. The Δt between
+the two cursors is the sample the app reports for that click.
+
+<p align="center"><img src="docs/scope/scope-click-chain.svg" alt="Preview: T0 falls, T1_CLICK rises ~2.3 ms later on a poll, several clicks overlaid" width="760"></p>
+
+**4 — Where `T0` sits: a solenoid striking conductive tape.** The plunger
+touching the tape on the button is a metal contact, so `GP2` drops as cleanly
+as a switch would (a short contact bounce, ignored by the holdoff). But it
+drops at the **start** of the stroke: the mouse's own switch only closes after
+the plunger has pushed the button through its travel. The app's Δt is
+therefore *stroke + mouse*; probing the switch leg instead (or as a second
+channel) splits the two.
+
+<p align="center"><img src="docs/scope/scope-t0-edge.svg" alt="Preview: T0 drops when the plunger touches the tape; the mouse switch closes after the stroke; T1_CLICK rises on a poll" width="760"></p>
+
 ## Building the firmware
 
 ### CH32V307 translator (`firmware-ch32v307/`)
@@ -275,8 +316,8 @@ full accounting and the calibration procedure.
 > ⚠️ **The CH32 side is not a constant, either.** Running the CH32 at a fixed
 > 144&nbsp;MHz does **not** guarantee a fixed interrupt-to-GPIO latency: the full
 > path (report → USB → ISR → TIM2 → GPIO → Pico PIO) has to be verified
-> physically on your bench (oscilloscope; the translator's `PA2` debug toggle
-> shows the ISR budget). Expect the spread you see, not the nominal 1&nbsp;µs.
+> physically on your bench (oscilloscope; the translator's `PA2` is high while
+> the ISR runs, so its width shows the ISR budget). Expect the spread you see, not the nominal 1&nbsp;µs.
 
 ### HID decode behavior
 
