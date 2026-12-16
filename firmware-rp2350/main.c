@@ -1,6 +1,6 @@
 /*
- * medidor-rp2350 v1.1.0
- * Firmware do medidor de latencia — fala com a pagina WebSerial (app.js).
+ * medidor-rp2350 v2.0.0
+ * Firmware do medidor de latencia — fala com a pagina WebSerial (parser.js / serial.js).
  *
  * Pinos (troque nos #defines):
  *   GP2 = T0         (acao fisica: chave / fotodiodo + comparador)
@@ -17,10 +17,12 @@
  *   Core 1: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c),
  *           sem interrupcao do USB no caminho.
  *
- * Frame binario (20 bytes, little-endian) — o que o app.js espera:
- *   [0]=0xAA [1]=tipo (0 amostra, 1 timeout, 2 order, 3 dropped) [2]=modo (0 click, 1 motion)
- *   [3]=0 [4..7]=seq [8..11]=t0 [12..15]=t1 [16..19]=lat (ns)
+ * Protocolo v2: toda mensagem para o host vai num pacote COBS + CRC16 terminado
+ * em 0x00 (proto.c). Payload de um frame de medicao (20 bytes, little-endian):
+ *   [0]=tipo (0 amostra, 1 timeout, 2 order, 3 dropped) [1]=modo (0 click, 1 motion)
+ *   [2]=flags (0) [3]=0 [4..7]=seq [8..11]=t0 [12..15]=t1 [16..19]=lat (ns)
  *   t0/t1 em contagens crescentes (~Xpio), 1 contagem = 2 ciclos de PIO.
+ * As respostas de texto ("#ACK ...", "#STAT ...") vao em pacotes de texto, sem '\n'.
  */
 
 #include <stdio.h>
@@ -36,15 +38,16 @@
 #include "hardware/sync.h"
 #include "edge_ts.pio.h"
 #include "measure.h"
+#include "proto.h"
 
-#define FW_VERSION      "medidor-rp2350 v1.1.0"
+#define FW_VERSION      "medidor-rp2350 v2.0.0"
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
 #define PIN_T1_MOTION   4
 #define T1_RISING       1      /* 1 = T1 marca na subida, 0 = na descida */
 
-#define FRAME_LEN       20
+#define FRAME_LEN       PROTO_FRAME_LEN
 #define RING_N          512    /* frames; potencia de 2 */
 
 enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2 };
@@ -74,7 +77,7 @@ static void frame_put(uint8_t type, uint8_t mode, uint32_t seq, uint32_t t0, uin
     uint32_t w = ring_wr;
     if (w - ring_rd >= RING_N) { st_ring_ovf++; return; }
     uint8_t *f = ring[w % RING_N];
-    f[0] = 0xAA; f[1] = type; f[2] = mode; f[3] = 0;
+    f[0] = type; f[1] = mode; f[2] = 0; f[3] = 0;
     memcpy(f + 4,  &seq, 4);
     memcpy(f + 8,  &t0,  4);
     memcpy(f + 12, &t1,  4);
@@ -182,15 +185,17 @@ static void usb_write(const void *p, int n) {
 
 static void reply(const char *fmt, ...) {
     char b[200];
+    uint8_t pkt[PROTO_MAX_PACKET];
     va_list ap; va_start(ap, fmt);
     int n = vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
+    if (n < 0) return;
     if (n > (int)sizeof b - 1) n = sizeof b - 1;
-    usb_write(b, n);
+    usb_write(pkt, (int)proto_pack(PROTO_KIND_TEXT, b, (size_t)n, pkt));
 }
 
 static void send_stat(void) {
-    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu hz=%lu\n",
+    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu hz=%lu",
           g_running, cfg.mode ? 'm' : 'c',
           (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
           (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
@@ -198,36 +203,39 @@ static void send_stat(void) {
 }
 
 static void handle_line(char *s) {
-    if (!strcmp(s, "VERSION"))      reply("#VER " FW_VERSION "\n");
+    if (!strcmp(s, "VERSION"))      reply("#VER " FW_VERSION);
     else if (!strcmp(s, "STAT"))    send_stat();
-    else if (!strcmp(s, "START"))   { __atomic_fetch_or(&g_cmd, CMD_START, __ATOMIC_RELEASE); reply("#ACK START\n"); }
-    else if (!strcmp(s, "STOP"))    { __atomic_fetch_or(&g_cmd, CMD_STOP,  __ATOMIC_RELEASE); reply("#ACK STOP\n"); }
-    else if (!strcmp(s, "RESET"))   { __atomic_fetch_or(&g_cmd, CMD_RESET, __ATOMIC_RELEASE); reply("#ACK RESET\n"); }
+    else if (!strcmp(s, "START"))   { __atomic_fetch_or(&g_cmd, CMD_START, __ATOMIC_RELEASE); reply("#ACK START"); }
+    else if (!strcmp(s, "STOP"))    { __atomic_fetch_or(&g_cmd, CMD_STOP,  __ATOMIC_RELEASE); reply("#ACK STOP"); }
+    else if (!strcmp(s, "RESET"))   { __atomic_fetch_or(&g_cmd, CMD_RESET, __ATOMIC_RELEASE); reply("#ACK RESET"); }
     else if (!strncmp(s, "CONF ", 5)) {
         static const char *const err[] = { "", "sintaxe", "pull", "faixa" };
         cfg_t c;
         int r = conf_parse(s + 5, &c);
-        if (r != CONF_OK) { reply("#ERR CONF %s\n", err[r]); return; }
+        if (r != CONF_OK) { reply("#ERR CONF %s", err[r]); return; }
         char echo[80];
         conf_echo(echo, sizeof echo, &c);
         cfg_new = c;
         __atomic_fetch_or(&g_cmd, CMD_CONF, __ATOMIC_RELEASE);
-        reply("#ACK CONF %s\n", echo);
+        reply("#ACK CONF %s", echo);
     }
-    else reply("#ERR comando desconhecido\n");
+    else reply("#ERR comando desconhecido");
 }
 
+/* Frame de 20 bytes -> pacote de no maximo 20 + 6 + 1 (COBS) + 1 (0x00). */
+#define FRAME_PACKET_MAX (FRAME_LEN + 8)
+
 static void drain_frames(void) {
-    uint8_t out[FRAME_LEN * 16];
-    int n = 0;
+    uint8_t out[FRAME_PACKET_MAX * 16];
+    int n = 0, len = 0;
     uint32_t w = ring_wr; __dmb();
     while (n < 16 && ring_rd != w) {
-        memcpy(out + n * FRAME_LEN, ring[ring_rd % RING_N], FRAME_LEN);
+        len += (int)proto_pack(PROTO_KIND_FRAME, ring[ring_rd % RING_N], FRAME_LEN, out + len);
         __dmb();
         ring_rd = ring_rd + 1;
         n++;
     }
-    usb_write(out, n * FRAME_LEN);
+    usb_write(out, len);
 }
 
 static void usb_loop(void) {
