@@ -168,7 +168,7 @@ static void core0_loop(void) {
         while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(&P, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
         while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);             /* eixo nao testado */
 
-        pair_poll(&P, time_us_32());
+        pair_poll(&P, time_us_32(), gpio_get(PIN_T0) == cfg.t0_rising);   /* depois dos FIFOs */
     }
 }
 
@@ -187,10 +187,10 @@ static void reply(const char *fmt, ...) {
 }
 
 static void send_stat(void) {
-    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu fifo_full=%lu ring_ovf=%lu hz=%lu\n",
+    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu hz=%lu\n",
           g_running, cfg.mode ? 'm' : 'c',
           (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
-          (unsigned long)P.stray, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
+          (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
           (unsigned long)hz_sys);
 }
 

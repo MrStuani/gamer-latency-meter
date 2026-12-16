@@ -43,17 +43,31 @@ void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys) {
     p->hz = hz_sys;
     p->holdoff_ticks = (uint32_t)((uint64_t)c->holdoff_us * hz_sys / 2000000ull);
     p->timeout_us = c->timeout_us;
+    p->rest_us = c->rest_us;
 }
 
-void pair_restart(pair_t *p) { p->pend = false; p->have_last = false; }
+void pair_restart(pair_t *p) {
+    p->pend = false; p->have_last = false;
+    p->rest_token = false; p->rest_valid = false;   /* espera rest_us de repouso */
+}
 void pair_stop(pair_t *p)    { p->pend = false; }
 
 void pair_clear_stats(pair_t *p) {
-    p->seq = p->ok = p->to = p->drop = p->order = p->stray = 0;
+    p->seq = p->ok = p->to = p->drop = p->order = p->stray = p->bounce = 0;
 }
 
+/* Repouso: o PIO so entrega bordas ativas, entao o core 0 le o nivel do pino
+   a cada volta (pair_poll). O token e concedido depois de rest_us seguidos em
+   repouso e consumido pelo T0 aceito. Toda borda ativa reinicia a contagem,
+   mesmo um pulso curto que a leitura do pino nao chegou a ver. Ler o nivel
+   ativo nao tira o token: a borda que o causou pode ainda estar no FIFO. */
 void pair_t0(pair_t *p, uint32_t t, uint32_t now_us) {
+    if (p->rest_us) { p->rest_start = now_us; p->rest_valid = true; }
     if (p->have_last && (uint32_t)(t - p->last_t0) < p->holdoff_ticks) return;   /* debounce */
+    if (p->rest_us) {
+        if (!p->rest_token) { p->bounce++; return; }                    /* nao voltou ao repouso */
+        p->rest_token = false;
+    }
     if (p->pend) { p->emit(FT_DROPPED, p->pend_seq, p->pend_t0, 0, 0); p->drop++; }
     p->last_t0 = t; p->have_last = true;
     p->pend = true; p->pend_t0 = t; p->pend_seq = ++p->seq; p->pend_us = now_us;
@@ -70,7 +84,12 @@ void pair_t1(pair_t *p, uint32_t t) {
     p->ok++;
 }
 
-void pair_poll(pair_t *p, uint32_t now_us) {
+void pair_poll(pair_t *p, uint32_t now_us, bool t0_active) {
+    if (p->rest_us) {
+        if (t0_active)          p->rest_valid = false;
+        else if (!p->rest_valid) { p->rest_valid = true; p->rest_start = now_us; }
+        else if ((uint32_t)(now_us - p->rest_start) >= p->rest_us) p->rest_token = true;
+    }
     if (p->pend && (uint32_t)(now_us - p->pend_us) > p->timeout_us) {
         p->emit(FT_TIMEOUT, p->pend_seq, p->pend_t0, 0, 0);
         p->to++; p->pend = false;

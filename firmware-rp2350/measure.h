@@ -51,11 +51,13 @@ typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, u
 
 typedef struct {
     frame_fn emit;
-    uint32_t hz, holdoff_ticks, timeout_us;
+    uint32_t hz, holdoff_ticks, timeout_us, rest_us;
     bool     pend, have_last;
     uint32_t pend_t0, pend_seq, pend_us, last_t0;
+    bool     rest_token, rest_valid;   /* repouso: token = T0 pode rearmar */
+    uint32_t rest_start;
     /* lidos pelo core 1 no STAT */
-    volatile uint32_t seq, ok, to, drop, order, stray;
+    volatile uint32_t seq, ok, to, drop, order, stray, bounce;
 } pair_t;
 
 uint32_t ticks_to_ns(uint32_t dt, uint32_t hz);
@@ -66,6 +68,8 @@ void pair_stop(pair_t *p);          /* descarta o pendente */
 void pair_clear_stats(pair_t *p);
 void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
 void pair_t1(pair_t *p, uint32_t t);
-void pair_poll(pair_t *p, uint32_t now_us);
+/* Chamar a cada volta do core 0, DEPOIS de drenar os FIFOs, com o nivel atual
+   do pino T0 (t0_active = esta no nivel da acao). */
+void pair_poll(pair_t *p, uint32_t now_us, bool t0_active);
 
 #endif

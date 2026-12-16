@@ -81,7 +81,7 @@ static void test_conf(void) {
 }
 
 static void test_pairing(void) {
-    setup("f r c 200000 100000");
+    setup("f r c 200000 100000 0 0");
     pair_t0(&P, US(1000), 0);
     pair_t1(&P, US(1000) + US(849));
     CHECK("MEASURE", nf == 1 && F[0].type == FT_SAMPLE && F[0].seq == 1 && F[0].lat == 849000,
@@ -101,9 +101,9 @@ static void test_pairing(void) {
           "nf=%d type=%u", nf, F[2].type);
 
     pair_t0(&P, US(900000), 1000);
-    pair_poll(&P, 1000 + 100000);
+    pair_poll(&P, 1000 + 100000, false);
     CHECK("sem TIMEOUT no limite", nf == 3, "nf=%d", nf);
-    pair_poll(&P, 1000 + 100001);
+    pair_poll(&P, 1000 + 100001, false);
     CHECK("TIMEOUT", nf == 4 && F[3].type == FT_TIMEOUT && F[3].seq == 4 && P.to == 1,
           "nf=%d type=%u", nf, F[3].type);
 
@@ -114,9 +114,65 @@ static void test_pairing(void) {
           ticks_to_ns(US(CONF_TIMEOUT_MAX_US), HZ));
 }
 
+/* T0 precisa ficar rest_us em repouso antes de rearmar: o bounce ao soltar
+   (bordas ativas depois do holdoff) nao vira medicao. Tempo em µs; o
+   timestamp do PIO acompanha (US()). */
+#define T0(now)  pair_t0(&P, US(now), (now))
+
+static void test_rest(void) {
+    setup("f r c 0 100000 5000 0");                  /* holdoff 0: so o repouso filtra */
+    pair_poll(&P, 0, false);
+    pair_poll(&P, 4000, false);
+    T0(4000);
+    CHECK("T0 sem 5 ms de repouso e ignorado", !P.pend && P.bounce == 1 && nf == 0,
+          "pend=%d bounce=%u", P.pend, P.bounce);
+
+    pair_poll(&P, 8999, false);                      /* a borda reinicia o repouso */
+    T0(8999);
+    CHECK("borda reinicia a contagem do repouso", !P.pend && P.bounce == 2, "pend=%d bounce=%u", P.pend, P.bounce);
+
+    pair_poll(&P, 14000, false);
+    T0(14000);
+    CHECK("T0 apos 5 ms de repouso e aceito", P.pend && P.bounce == 2, "pend=%d bounce=%u", P.pend, P.bounce);
+    pair_poll(&P, 14010, true);                      /* botao segurado */
+    pair_t1(&P, US(14800));
+    CHECK("MEASURE com repouso", nf == 1 && F[0].type == FT_SAMPLE, "nf=%d", nf);
+
+    /* soltou em 300 ms com bounce */
+    pair_poll(&P, 300000, false);
+    T0(301000);
+    pair_poll(&P, 301010, false);
+    T0(303000);
+    pair_poll(&P, 307900, false);
+    T0(307900);
+    CHECK("bounce ao soltar e ignorado", !P.pend && P.bounce == 5 && nf == 1, "pend=%d bounce=%u nf=%d",
+          P.pend, P.bounce, nf);
+    pair_poll(&P, 312900, false);
+    T0(312900);
+    CHECK("rearma apos 5 ms de repouso", P.pend, "pend=%d", P.pend);
+    pair_t1(&P, US(313500));
+
+    /* a leitura do pino ve o nivel ativo antes do FIFO entregar a borda */
+    pair_poll(&P, 400000, false);
+    pair_poll(&P, 405000, false);
+    pair_poll(&P, 405002, true);
+    T0(405001);
+    CHECK("borda lida depois do nivel ativo ainda vale", P.pend, "pend=%d bounce=%u", P.pend, P.bounce);
+    pair_t1(&P, US(405500));
+
+    pair_restart(&P);
+    T0(500000);
+    CHECK("depois de rearmar as SMs espera o repouso", !P.pend, "pend=%d", P.pend);
+
+    setup("f r c 0 100000 0 0");
+    T0(10);
+    CHECK("repouso 0 desliga a regra", P.pend && P.bounce == 0, "pend=%d", P.pend);
+}
+
 int main(void) {
     test_conf();
     test_pairing();
+    test_rest();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);
     return fail ? 1 : 0;
 }
