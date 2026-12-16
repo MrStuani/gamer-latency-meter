@@ -36,6 +36,9 @@ jobs:
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
+      - name: Pareamento e CONF do RP2350 (gcc do runner)
+        run: node tests/measure.test.mjs
+
   rp2350:
     name: Firmware RP2350
     runs-on: ubuntu-latest

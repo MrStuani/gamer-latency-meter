@@ -1,0 +1,63 @@
+/*
+ * medidor-rp2350 — pareamento T0 -> T1 e parser do CONF.
+ *
+ * Codigo puro, sem pico-sdk: o main.c chama estas funcoes no core 0 (e no
+ * core 1, para o CONF) e os testes (tests/measure.test.c) compilam no PC.
+ * Timestamps t em contagens crescentes do PIO (1 contagem = 2 ciclos de clk_sys);
+ * now_us em microssegundos (time_us_32()).
+ */
+#ifndef MEASURE_H
+#define MEASURE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { PULL_FLOAT, PULL_UP, PULL_DOWN };
+enum { FT_SAMPLE = 0, FT_TIMEOUT = 1, FT_ORDER = 2, FT_DROPPED = 3 };
+
+typedef struct {
+    uint8_t  t0pull;
+    bool     t0_rising;
+    uint8_t  mode;             /* 0 = click, 1 = motion */
+    uint32_t holdoff_us;
+    uint32_t timeout_us;
+} cfg_t;
+
+/* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
+   FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
+#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000 }
+
+#define CONF_HOLDOFF_MAX_US  1000000u
+#define CONF_TIMEOUT_MIN_US  100u
+#define CONF_TIMEOUT_MAX_US  50000000u
+
+enum { CONF_OK = 0, CONF_ERR_SYNTAX, CONF_ERR_PULL, CONF_ERR_RANGE };
+
+/* args = o que vem depois de "CONF ". Devolve CONF_OK e preenche *out. */
+int  conf_parse(const char *args, cfg_t *out);
+/* Eco do #ACK CONF: "f r c 200000 100000". */
+void conf_echo(char *buf, size_t n, const cfg_t *c);
+
+typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat_ns);
+
+typedef struct {
+    frame_fn emit;
+    uint32_t hz, holdoff_ticks, timeout_us;
+    bool     pend, have_last;
+    uint32_t pend_t0, pend_seq, pend_us, last_t0;
+    /* lidos pelo core 1 no STAT */
+    volatile uint32_t seq, ok, to, drop, order, stray;
+} pair_t;
+
+uint32_t ticks_to_ns(uint32_t dt, uint32_t hz);
+
+void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys);
+void pair_restart(pair_t *p);       /* SMs rearmadas: esquece o pendente e o ultimo T0 */
+void pair_stop(pair_t *p);          /* descarta o pendente */
+void pair_clear_stats(pair_t *p);
+void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
+void pair_t1(pair_t *p, uint32_t t);
+void pair_poll(pair_t *p, uint32_t now_us);
+
+#endif

@@ -96,7 +96,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 .
 ├── index.html / app.js / i18n.js / style.css   → WebSerial app (root = GitHub Pages)
 ├── report.js                                  → report generator (txt / md / csv / json)
-├── tests/                                     → node tests (+ gcc for the HID parser)
+├── tests/                                     → node tests (+ gcc for the C modules)
 ├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
 ├── firmware-ch32v307/                          → USB-HID 8kHz host → GPIO "translator"
 ├── firmware-rp2350/                            → Pico 2 edge-timestamper + protocol
@@ -170,6 +170,7 @@ node tests/report.test.mjs      # units, percentiles, locale, the 4 formats
 node tests/i18n.test.mjs        # key parity across the 10 languages, every key in use exists
 node tests/app.smoke.mjs        # app.js in a fake DOM: frames -> stats -> export, START/STOP/RESET
 node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
+node tests/measure.test.mjs     # RP2350 T0->T1 pairing and CONF parsing, built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball
 ```
 

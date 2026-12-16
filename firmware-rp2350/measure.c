@@ -1,0 +1,75 @@
+/*
+ * medidor-rp2350 — pareamento T0 -> T1 e parser do CONF (ver measure.h).
+ */
+#include <stdio.h>
+#include <string.h>
+#include "measure.h"
+
+static const char *const PULL_NAME[] = { "f", "up", "down" };
+
+int conf_parse(const char *args, cfg_t *out) {
+    char pull[8], e, m;
+    unsigned long ho, to;
+    if (sscanf(args, "%7s %c %c %lu %lu", pull, &e, &m, &ho, &to) != 5) return CONF_ERR_SYNTAX;
+
+    uint8_t p;
+    if      (!strcmp(pull, "f"))    p = PULL_FLOAT;
+    else if (!strcmp(pull, "up"))   p = PULL_UP;
+    else if (!strcmp(pull, "down")) p = PULL_DOWN;
+    else return CONF_ERR_PULL;
+
+    if ((e != 'r' && e != 'f') || (m != 'c' && m != 'm') || ho > CONF_HOLDOFF_MAX_US ||
+        to < CONF_TIMEOUT_MIN_US || to > CONF_TIMEOUT_MAX_US)
+        return CONF_ERR_RANGE;
+
+    *out = (cfg_t){ p, e == 'r', m == 'm', (uint32_t)ho, (uint32_t)to };
+    return CONF_OK;
+}
+
+void conf_echo(char *buf, size_t n, const cfg_t *c) {
+    snprintf(buf, n, "%s %c %c %lu %lu", PULL_NAME[c->t0pull], c->t0_rising ? 'r' : 'f',
+             c->mode ? 'm' : 'c', (unsigned long)c->holdoff_us, (unsigned long)c->timeout_us);
+}
+
+uint32_t ticks_to_ns(uint32_t dt, uint32_t hz) {
+    uint64_t ns = (uint64_t)dt * 2000000000ull / hz;          /* 1 contagem = 2 ciclos */
+    return ns > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)ns;
+}
+
+void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys) {
+    p->hz = hz_sys;
+    p->holdoff_ticks = (uint32_t)((uint64_t)c->holdoff_us * hz_sys / 2000000ull);
+    p->timeout_us = c->timeout_us;
+}
+
+void pair_restart(pair_t *p) { p->pend = false; p->have_last = false; }
+void pair_stop(pair_t *p)    { p->pend = false; }
+
+void pair_clear_stats(pair_t *p) {
+    p->seq = p->ok = p->to = p->drop = p->order = p->stray = 0;
+}
+
+void pair_t0(pair_t *p, uint32_t t, uint32_t now_us) {
+    if (p->have_last && (uint32_t)(t - p->last_t0) < p->holdoff_ticks) return;   /* debounce */
+    if (p->pend) { p->emit(FT_DROPPED, p->pend_seq, p->pend_t0, 0, 0); p->drop++; }
+    p->last_t0 = t; p->have_last = true;
+    p->pend = true; p->pend_t0 = t; p->pend_seq = ++p->seq; p->pend_us = now_us;
+}
+
+void pair_t1(pair_t *p, uint32_t t) {
+    if (!p->pend) { p->stray++; return; }
+    uint32_t dt = t - p->pend_t0;
+    p->pend = false;
+    if (dt >= 0x80000000u) {                                     /* T1 antes de T0 */
+        p->emit(FT_ORDER, p->pend_seq, p->pend_t0, t, 0); p->order++; return;
+    }
+    p->emit(FT_SAMPLE, p->pend_seq, p->pend_t0, t, ticks_to_ns(dt, p->hz));
+    p->ok++;
+}
+
+void pair_poll(pair_t *p, uint32_t now_us) {
+    if (p->pend && (uint32_t)(now_us - p->pend_us) > p->timeout_us) {
+        p->emit(FT_TIMEOUT, p->pend_seq, p->pend_t0, 0, 0);
+        p->to++; p->pend = false;
+    }
+}
