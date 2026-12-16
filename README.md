@@ -96,7 +96,9 @@ in [`docs/protocol.md`](docs/protocol.md).
 
 ```
 .
-├── index.html / app.js / i18n.js / style.css   → WebSerial app (root = GitHub Pages)
+├── index.html / style.css / i18n.js            → WebSerial app (root = GitHub Pages)
+├── session.js / serial.js / parser.js          → app: measurement state, serial port + commands, stream parser
+├── charts.js / app.js                          → app: charts, UI + init (classic scripts, no ES modules)
 ├── report.js                                  → report generator (txt / md / csv / json)
 ├── tests/                                     → node tests (+ gcc for the C modules)
 ├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
@@ -171,7 +173,7 @@ the tests run in Node with no dependencies:
 ```bash
 node tests/report.test.mjs      # units, percentiles, locale, the 4 formats
 node tests/i18n.test.mjs        # key parity across the 10 languages, every key in use exists
-node tests/app.smoke.mjs        # app.js in a fake DOM: frames -> stats -> export, START/STOP/RESET
+node tests/app.smoke.mjs        # the app scripts in a fake DOM: frames -> stats -> export, START/STOP/RESET
 node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
 node tests/measure.test.mjs     # RP2350 T0->T1 pairing and CONF parsing, built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball

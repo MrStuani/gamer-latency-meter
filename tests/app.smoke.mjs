@@ -1,5 +1,5 @@
 /* Medidor de Latência — teste de integração do app (node tests/app.smoke.mjs).
-   Roda i18n.js + report.js + app.js num DOM falso, injeta frames binários como
+   Roda os scripts do index.html (i18n.js, report.js e os do app) num DOM falso, injeta frames binários como
    o firmware faria e exercita o caminho serial -> DATA -> exportReport -> Blob. */
 
 import vm from "node:vm";
@@ -67,7 +67,10 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-for (const f of ["i18n.js", "report.js", "app.js"]) vm.runInContext(src(f), sandbox, { filename: f });
+/* Os scripts na ordem do index.html: o teste carrega o mesmo que o navegador. */
+const SCRIPTS = [...src("index.html").matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);
+for (const f of SCRIPTS) vm.runInContext(src(f), sandbox, { filename: f });
+const APP_SRC = SCRIPTS.filter((f) => f !== "i18n.js" && f !== "report.js").map(src).join("\n");
 
 const get = (expr) => vm.runInContext(expr, sandbox);
 let pass = 0, fail = 0;
@@ -82,10 +85,12 @@ const throws = (name, fn) => {
 
 /* ---------- app carregou e traduziu ---------- */
 ok("i18n aplicou pt-BR", get("document.documentElement.lang") === "pt", get("document.documentElement.lang"));
+ok("index.html carrega i18n, report e app", SCRIPTS[0] === "i18n.js" && SCRIPTS[1] === "report.js" &&
+   SCRIPTS[SCRIPTS.length - 1] === "app.js" && SCRIPTS.length === 7, SCRIPTS);
 
-/* ---------- todo id que app.js pede existe no index.html ---------- */
+/* ---------- todo id que o app pede existe no index.html ---------- */
 const htmlIds = new Set([...src("index.html").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-const wanted = new Set([...src("app.js").matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]));
+const wanted = new Set([...APP_SRC.matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]));
 const ghost = [...wanted].filter((id) => !htmlIds.has(id));
 ok("todo $() existe no index.html", ghost.length === 0, ghost.join(", "));
 
