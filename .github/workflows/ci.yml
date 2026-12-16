@@ -1,0 +1,69 @@
+# Testes do app web e do parser HID, e build do firmware RP2350.
+#
+# O firmware do CH32V307 fica de fora: ele usa o atributo de interrupção
+# "WCH-Interrupt-fast", que só o GCC da WCH (MounRiver) conhece, e esse
+# toolchain não tem uma distribuição pública estável para baixar aqui.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Testes (Node + parser HID)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Relatórios
+        run: node tests/report.test.mjs
+
+      - name: Traduções
+        run: node tests/i18n.test.mjs
+
+      - name: App (DOM falso)
+        run: node tests/app.smoke.mjs
+
+      - name: Parser HID do CH32 (gcc do runner)
+        run: node tests/hid_parser.test.mjs
+
+  rp2350:
+    name: Firmware RP2350
+    runs-on: ubuntu-latest
+    env:
+      PICO_SDK_VERSION: "2.2.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain ARM e CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib \
+            cmake ninja-build build-essential libusb-1.0-0-dev pkg-config
+
+      - name: Pico SDK
+        run: |
+          git clone --depth 1 --branch "$PICO_SDK_VERSION" https://github.com/raspberrypi/pico-sdk.git "$RUNNER_TEMP/pico-sdk"
+          git -C "$RUNNER_TEMP/pico-sdk" submodule update --init --depth 1 lib/tinyusb
+
+      - name: Build
+        run: |
+          cmake -S firmware-rp2350 -B build-rp2350 -G Ninja \
+            -DPICO_BOARD=pico2 -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+          cmake --build build-rp2350
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medidor-rp2350
+          path: build-rp2350/medidor.uf2
+          if-no-files-found: error
