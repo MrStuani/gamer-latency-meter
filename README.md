@@ -105,6 +105,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 ├── LICENSE / NOTICE                            → MIT (first-party) + WCH carve-out
 └── docs/
     ├── protocol.md                             → protocol & architecture spec
+    ├── proposta-sof-modo-pc.md                 → proposal: polling phase (SOF) and a "like a PC" mode
     └── img/                                    → README photos and wiring diagram
 ```
 
