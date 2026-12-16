@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v1.0.0
+ * medidor-rp2350 v1.0.1
  * Firmware do medidor de latencia — fala com a pagina WebSerial (app.js).
  *
  * Pinos (troque nos #defines):
@@ -33,7 +33,7 @@
 #include "hardware/sync.h"
 #include "edge_ts.pio.h"
 
-#define FW_VERSION      "medidor-rp2350 v1.0.0"
+#define FW_VERSION      "medidor-rp2350 v1.0.1"
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
@@ -56,13 +56,16 @@ typedef struct {
     uint32_t timeout_us;
 } cfg_t;
 
-static const cfg_t CFG_DEFAULT = { PULL_FLOAT, true, 0, 2000, 100000 };
+/* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
+   FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
+#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000 }
+static const cfg_t CFG_DEFAULT = CFG_DEFAULT_INIT;
 
 /* ---------------- estado (core 0 dono; core 1 so le stats) ---------------- */
 static PIO  pio = pio0;
 static uint off_rise, off_fall;
 
-static cfg_t cfg = { PULL_FLOAT, true, 0, 2000, 100000 };
+static cfg_t cfg = CFG_DEFAULT_INIT;
 static cfg_t cfg_new;                          /* escrito pelo core 1 */
 static volatile uint32_t g_cmd;
 static volatile bool     g_running;

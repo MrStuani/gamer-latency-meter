@@ -55,6 +55,14 @@ for (const key of [...used].sort()) {
   ok("report.js " + key, bad.length === 0, "faltando em " + bad.join(", "));
 }
 
+/* ---------- toda I18N.t("...") literal do app.js existe em todas as linguas ---------- */
+const appKeys = new Set([...src("app.js").matchAll(/I18N\.t\("([^"]+)"/g)].map((m) => m[1]));
+ok("app.js usa >= 10 chaves", appKeys.size >= 10, String(appKeys.size));
+for (const key of [...appKeys].sort()) {
+  const bad = LANGS.filter((l) => T[l][key] === undefined);
+  ok("app.js " + key, bad.length === 0, "faltando em " + bad.join(", "));
+}
+
 /* ---------- todo data-i18n do index.html existe ---------- */
 const dom = new Set();
 for (const m of src("index.html").matchAll(/data-i18n="([^"]+)"/g)) dom.add(m[1]);
@@ -72,7 +80,7 @@ for (const key of [...dom].sort()) {
 }
 
 /* ---------- placeholders {n} preservados em todas as linguas ---------- */
-for (const key of ["rep.worst", "rep.amp", "log.timeout", "log.dropped"]) {
+for (const key of ["rep.worst", "rep.amp", "log.timeout", "log.dropped", "log.cmdErr", "log.noReply"]) {
   const want = (T.en[key].match(/\{[a-z0-9]+\}/gi) || []).sort().join(",");
   for (const lang of LANGS) {
     const got = (T[lang][key].match(/\{[a-z0-9]+\}/gi) || []).sort().join(",");

@@ -358,7 +358,8 @@ const Report = (() => {
       /* Coluna de dados em inglês fixo: dois usuários de idiomas diferentes geram
          o mesmo schema. Os rótulos humanos ficam nas linhas # acima. */
       L.push(quote("sample") + "," + quote("seq") + "," + quote("latency_" + x.unit.suffix));
-      for (const r of x.data) L.push(r.seq + "," + raw(r.lat, x.unit));
+      /* sample = posição no bloco (1..n); seq = número do firmware. */
+      x.data.forEach((r, i) => L.push((i + 1) + "," + r.seq + "," + raw(r.lat, x.unit)));
     }
     return "\ufeff" + L.join("\n") + "\n";
   }

@@ -17,7 +17,8 @@ const VALUES = {
   "cfg-holdoff": "200", "cfg-timeout": "100000"
 };
 
-const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (() => {})), set: () => true });
+const drawn = [];                       /* texto escrito no canvas (fillText) */
+const ctx2d = new Proxy({ fillText: (s) => drawn.push(String(s)) }, { get: (t, k) => (k in t ? t[k] : (() => {})), set: () => true });
 const el = (id) => ({
   id, textContent: "", value: "", disabled: false, innerHTML: "", className: "",
   dataset: {}, style: {}, children: [], width: 920, height: 320,
@@ -28,8 +29,10 @@ const el = (id) => ({
     toggle(c, f) { f ? this._s.add(c) : this._s.delete(c); },
     contains(c) { return this._s.has(c); }
   },
-  addEventListener() {}, appendChild(c) { this.children.push(c); }, prepend(c) { this.children.unshift(c); },
-  removeChild() {}, remove() {}, click() {}, getContext: () => ctx2d, setAttribute() {},
+  addEventListener() {}, appendChild(c) { this.children.push(c); },
+  prepend(c) { c.parent = this; this.children.unshift(c); },
+  removeChild() {}, click() {}, getContext: () => ctx2d, setAttribute() {},
+  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
   get firstChild() { return this.children[0]; },
   get lastChild() { return this.children[this.children.length - 1]; }
 });
@@ -118,6 +121,19 @@ ok("tile p50 = mediana", tile("st-p50") === "824,0 \u00b5s", tile("st-p50"));
 ok("tile p95", /^\d+,\d+ (ms|\u00b5s)$/.test(tile("st-p95")), tile("st-p95"));
 ok("tile count", tile("st-count") === "50", tile("st-count"));
 
+/* ---------- eixo Y do grafico: unidade certa ---------- */
+drawn.length = 0;
+get("drawScatter")();
+ok("eixo Y sub-ms em µs", drawn.length > 0 && drawn.every((s) => s.endsWith("µs")), drawn);
+ok("eixo Y sub-ms mostra 849", drawn.some((s) => s.startsWith("849")), drawn);
+get("globalThis.__keep = DATA.click.slice(); DATA.click.length = 0");
+get("[2000000, 2500000, 3000000].forEach((lat, i) => DATA.click.push({ seq: i + 1, lat }))");
+drawn.length = 0;
+get("drawScatter")();
+ok("eixo Y acima de 1 ms em ms", drawn.length > 0 && drawn.every((s) => / ms$/.test(s)), drawn);
+ok("eixo Y 3 ms", drawn.some((s) => s.startsWith("3,")), drawn);
+get("DATA.click.length = 0; __keep.forEach((s) => DATA.click.push(s))");
+
 /* ---------- botoes de export ligam e baixam ---------- */
 get("bindUI")();
 for (const kind of ["txt", "csv", "md", "json"]) {
@@ -161,7 +177,7 @@ ok("csv bloco do eixo vazio sem header",
    O que não pode sobrar é a VÍRGULA COMO SEPARADOR de item: o " · " mantem a
    linha em uma coluna só, para o Excel não deslocar o cabecalho de 3 colunas. */
 ok("csv sem virgula como separador", !/^# .*, /m.test(enc), enc.match(/^# .*, /m)?.[0]);
-ok("csv dado cru com ponto", /^1,800\.00$/m.test(enc), enc.match(/^\d+,\d+\.\d\d$/m)?.[0]);
+ok("csv dado cru com ponto", /^1,1,800\.00$/m.test(enc), enc.match(/^\d+,\d+,\d+\.\d\d$/m)?.[0]);
 ok("csv sem t0/t1/ns", !csv.includes("t0_ts") && !csv.includes("lat_ns"));
 ok("csv sem aspas em comentario", !enc.split("\n").filter((l) => l.startsWith("#")).some((l) => l.includes('"')));
 
@@ -200,6 +216,177 @@ ok("tiles vazios viram em dash",
 
 /* ---------- contexto de export sem dados nao quebra ---------- */
 throws("Report.build sem dados", () => get("Report.build")(get("reportContext")()));
+
+/* ====================== comandos com resposta do dispositivo ====================== */
+/* writer falso: guarda as linhas enviadas. As respostas do firmware entram pelo
+   pump, como entrariam pela serial. */
+const sent = [];
+sandbox.__sentPush = (b) => sent.push(new TextDecoder().decode(b).trim());
+get("writer = { write: async (b) => __sentPush(b) }; port = {}; replyTimeoutMs = 50;");
+const tick = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const feed = (s) => get("pump")(Buffer.from(s + "\n", "utf8"));
+const logs = () => cache.get("event-log").children.map((li) => ({ cls: li.className, text: String(li.textContent) }));
+const confirms = [];
+let confirmAnswer = true;
+sandbox.confirm = (m) => { confirms.push(m); return confirmAnswer; };
+const click = (id) => cache.get(id).onclick();
+
+/* ---------- START com dados nao exportados pergunta antes de descartar ---------- */
+for (let i = 0; i < 3; i++) get("pump")(frame(0, 0, i + 1, 500000));
+confirmAnswer = false;
+await click("btn-start");
+ok("START com dados nao exportados pede confirmacao", confirms.length === 1, confirms);
+ok("confirm recusado nao envia nada", sent.length === 0, sent);
+ok("confirm recusado preserva os dados", get("DATA.click.length") === 3);
+ok("confirm recusado nao inicia", get("running") === false);
+
+/* ---------- START envia CONF, espera o ACK, depois START ---------- */
+confirmAnswer = true;
+VALUES["cfg-holdoff"] = "150";
+let p = click("btn-start");
+await tick();
+ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000", sent);
+ok("START espera o ACK do CONF", sent.length === 1, sent);
+feed("#ACK CONF up f c 150000 100000");
+await tick();
+ok("START so depois do ACK CONF", sent[1] === "START", sent);
+ok("START limpa a medicao anterior", get("DATA.click.length") === 0 && get("stCounters").total === 0);
+feed("#ACK START");
+await p;
+ok("START inicia apos o ACK", get("running") === true);
+
+/* o relatorio registra a configuracao confirmada, nao a da tela */
+VALUES["cfg-holdoff"] = "999"; VALUES["cfg-t0pull"] = "down";
+const rcfg = get("reportContext()").config;
+ok("relatorio usa a config confirmada", rcfg.holdoff_us === 150000 && rcfg.holdoff_ms === 150 && rcfg.t0pull === "up", rcfg);
+VALUES["cfg-holdoff"] = "200"; VALUES["cfg-t0pull"] = "up";
+
+p = click("btn-stop"); feed("#ACK STOP"); await p;
+
+/* ---------- #ERR no CONF: aparece e nao inicia ---------- */
+sent.length = 0;
+p = click("btn-start");
+await tick();
+feed("#ERR CONF faixa");
+await p;
+ok("#ERR nao envia START", !sent.includes("START"), sent);
+ok("#ERR nao inicia", get("running") === false);
+ok("#ERR aparece como erro no log", logs().some((l) => l.cls === "e" && l.text.includes("#ERR CONF faixa")), logs().slice(0, 3));
+
+/* ---------- sem resposta: aparece e nao inicia ---------- */
+sent.length = 0;
+await click("btn-start");
+ok("sem resposta nao envia START", sent.length === 1 && sent[0].startsWith("CONF"), sent);
+ok("sem resposta nao inicia", get("running") === false);
+ok("sem resposta aparece como erro no log", logs()[0].cls === "e" && logs()[0].text.includes("CONF"), logs()[0]);
+
+/* ---------- Aplicar tambem espera o ACK e guarda a config do dispositivo ---------- */
+sent.length = 0;
+p = click("btn-apply");
+await tick();
+feed("#ACK CONF f r m 3000 200000");
+await p;
+const dcfg = get("deviceCfg");
+ok("Aplicar guarda o eco do ACK", dcfg.t0pull === "f" && dcfg.edge === "r" && dcfg.mode === "m" &&
+   dcfg.holdoff_us === 3000 && dcfg.timeout_us === 200000, dcfg);
+
+/* ---------- a duracao final fica guardada depois do STOP ---------- */
+const startOk = async () => {
+  const q = click("btn-start");
+  await tick(); feed("#ACK CONF up f c 200000 100000");
+  await tick(); feed("#ACK START");
+  await q;
+};
+await startOk();
+get("startedAt -= 5000");
+p = click("btn-stop"); feed("#ACK STOP"); await p;
+ok("STOP para a medicao", get("running") === false);
+get("refreshStats")();
+ok("tile de duracao apos STOP", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));
+ok("contexto de export guarda a duracao", get("reportContext()").elapsedMs >= 5000, get("reportContext()").elapsedMs);
+const after = get("Report.build")(get("reportContext()"));
+ok("duracao nos 4 formatos", ["txt", "md", "csv"].every((k) => after[k].includes("5,0 s")) &&
+   JSON.parse(after.json).elapsed_ms >= 5000,
+   [after.txt.match(/Dura.*/)?.[0], JSON.parse(after.json).elapsed_ms]);
+
+/* ---------- frame atrasado depois do STOP nao reativa a medicao ---------- */
+const nBefore = get("DATA.click.length");
+get("pump")(frame(0, 0, 77, 600000));
+ok("frame atrasado e guardado", get("DATA.click.length") === nBefore + 1);
+ok("frame atrasado nao reativa", get("running") === false);
+get("refreshStats")();
+ok("frame atrasado nao zera a duracao", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));
+
+/* ---------- RESET: tela e dispositivo terminam com a mesma configuracao ---------- */
+for (const id of ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"]) delete VALUES[id];
+const setCfg = (v) => Object.entries(v).forEach(([id, x]) => { cache.get(id).value = x; });
+const cfgNow = () => ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"].map((id) => String(cache.get(id).value));
+setCfg({ "cfg-t0pull": "up", "cfg-edge": "f", "cfg-mode": "m", "cfg-holdoff": "50", "cfg-timeout": "5000" });
+await startOk();
+get("startedAt -= 3000");
+sent.length = 0;
+p = click("btn-reset");
+await tick();
+ok("RESET envia RESET", sent[0] === "RESET", sent);
+ok("RESET espera o ACK antes de mexer na tela", cfgNow().join(" ") === "up f m 50 5000", cfgNow());
+feed("#ACK RESET");
+await p;
+ok("RESET poe o padrao do firmware na tela", cfgNow().join(" ") === "f r c 200 100000", cfgNow());
+ok("RESET reconhece o preset", String(cache.get("cfg-preset").value) === "gx", cache.get("cfg-preset").value);
+const rdev = get("deviceCfg");
+ok("RESET atualiza a config do dispositivo", rdev.t0pull === "f" && rdev.edge === "r" && rdev.mode === "c" &&
+   rdev.holdoff_us === 200000 && rdev.timeout_us === 100000, rdev);
+ok("RESET para a medicao", get("running") === false);
+get("refreshStats")();
+ok("RESET congela a duracao", tile("st-elapsed") === "3,0 s", tile("st-elapsed"));
+ok("RESET nao apaga amostras", get("DATA.click.length") >= 0 && get("reportContext()").elapsedMs >= 3000);
+
+/* sem ACK, a tela nao muda */
+setCfg({ "cfg-holdoff": "50" });
+await click("btn-reset");
+ok("RESET sem resposta nao mexe na tela", cfgNow()[3] === "50", cfgNow());
+ok("RESET sem resposta aparece no log", logs()[0].cls === "e" && logs()[0].text.includes("RESET"), logs()[0]);
+
+/* ---------- FW_DEFAULT do app = CFG_DEFAULT do firmware ---------- */
+const fw = src("firmware-rp2350/main.c");
+const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(fw);
+const fwDef = get("FW_DEFAULT");
+ok("CFG_DEFAULT encontrado no firmware", Boolean(m));
+if (m) {
+  const pull = { PULL_FLOAT: "f", PULL_UP: "up", PULL_DOWN: "down" }[m[1]];
+  const edge = m[2] === "true" ? "r" : "f";
+  const mode = m[3] === "0" ? "c" : "m";
+  ok("FW_DEFAULT igual ao CFG_DEFAULT",
+     fwDef.t0pull === pull && fwDef.edge === edge && fwDef.mode === mode &&
+     fwDef.holdoff_us === Number(m[4]) && fwDef.timeout_us === Number(m[5]), [m.slice(1), fwDef]);
+}
+ok("firmware inicia com CFG_DEFAULT", /static const cfg_t CFG_DEFAULT\s*=\s*CFG_DEFAULT_INIT;/.test(fw) &&
+   /static cfg_t cfg\s*=\s*CFG_DEFAULT_INIT;/.test(fw));
+
+/* ---------- STAT automatico nao polui o log; o manual aparece ---------- */
+const nLog = logs().length;
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=7 stray=0 hz=150000000");
+ok("STAT automatico fora do log", logs().length === nLog, logs()[0]);
+ok("STAT automatico ainda atualiza devInfo", get("devInfo.order") === 7);
+await click("btn-stat");
+ok("botao STAT envia STAT", sent[sent.length - 1] === "STAT", sent);
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=8 stray=0 hz=150000000");
+ok("STAT manual entra no log", logs().length === nLog + 1 && logs()[0].text.startsWith("#STAT"), logs()[0]);
+feed("#STAT run=0 mode=c ok=1 timeouts=0 drops=0 order=9 stray=0 hz=150000000");
+ok("so a resposta do clique entra no log", logs().length === nLog + 1);
+
+/* ---------- Limpar sem dispositivo nao liga os botoes de comando ---------- */
+get("port = null; writer = null");
+get("pump")(frame(0, 0, 1, 700000));
+get("setUi")(false);
+cache.get("btn-clear").onclick();
+ok("Limpar sem dispositivo mantem START desligado", cache.get("btn-start").disabled === true);
+ok("Limpar sem dispositivo mantem RESET desligado", cache.get("btn-reset").disabled === true);
+ok("Limpar zera sessao e duracao", get("sessionCfg") === null && get("reportContext()").elapsedMs === 0);
+ok("Limpar zera o aviso de nao exportado", get("unsaved") === false);
+get("port = {}; writer = { write: async (b) => __sentPush(b) }");
+cache.get("btn-clear").onclick();
+ok("Limpar com dispositivo mantem START ligado", cache.get("btn-start").disabled === false);
 
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

@@ -12,9 +12,16 @@ let writer = null;
 let rxBuf = new Uint8Array(0);
 let running = false;
 let startedAt = 0;
+let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 let stCounters = { total: 0, timeouts: 0, drops: 0 };
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let autoStatTimer = null;
+let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
+let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
+let unsaved = false;       // há amostras recebidas desde a última exportação
+let replyTimeoutMs = 1500; // espera por #ACK/#ERR de um comando
+const waiters = [];        // comandos aguardando resposta, em ordem de envio
+let logNextStat = false;   // o próximo #STAT responde ao botão STAT e vai para o log
 
 const $ = (id) => document.getElementById(id);
 const fmtUs = (ns) => (ns === undefined || ns === null) ? "—"
@@ -50,6 +57,14 @@ function logLine(cls, text) {
 const log = { m: (t) => logLine("m", t), t: (t) => logLine("t", t), e: (t) => logLine("e", t) };
 
 /* ============================ estatísticas ============================ */
+/* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
+const elapsedNow = () => (running && startedAt ? Date.now() - startedAt : elapsedFinal);
+
+function stopClock() {
+  if (running && startedAt) elapsedFinal = Date.now() - startedAt;
+  running = false;
+}
+
 function fmtClock(ms) {
   const s = ms / 1000;
   return s < 90 ? Report.num(s, 1) + " " + I18N.t("unit.s") : Report.num(s / 60, 1) + " " + I18N.t("unit.min");
@@ -64,7 +79,8 @@ function refreshStats() {
   for (const p of ["p50", "p95", "p99"]) $("st-" + p).textContent = st ? fmtUs(st[p]) : "—";
   $("st-std").textContent   = st ? fmtUs(st.std) : "—";
   $("st-count").textContent = st ? st.n : 0;
-  $("st-elapsed").textContent = running && startedAt ? fmtClock(Date.now() - startedAt) : "0 s";
+  const el = elapsedNow();
+  $("st-elapsed").textContent = el ? fmtClock(el) : "0 s";
   $("st-seq").textContent   = stCounters.total;
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
 }
@@ -86,7 +102,11 @@ function drawScatter() {
   const span = (max - min) || 1;
   const padT = 8, padB = 22, padL = 48;
 
-  // grid
+  // grid — mesma regra de unidade do relatório: µs abaixo de 1 ms, ms acima.
+  // As casas decimais seguem o passo da grade, para rótulos vizinhos não saírem iguais.
+  const u = Report.unitOf(max);
+  const step = span / 4 / u.div;
+  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
   ctx.strokeStyle = cssVar("--grid");
   ctx.fillStyle = cssVar("--mut");
   ctx.font = "10px monospace";
@@ -94,7 +114,7 @@ function drawScatter() {
     const y = padT + (i / 4) * (H - padT - padB);
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - 6, y); ctx.stroke();
     const v = max - (i / 4) * span;
-    ctx.fillText(Report.num(v / 1000, v / 1000 >= 10 ? 1 : 2) + "ms", 2, y + 3);
+    ctx.fillText(Report.num(v / u.div, digits) + " " + u.label, 2, y + 3);
   }
 
   const xFor = (i) => padL + (i / Math.max(1, use.length - 1)) * (W - padL - 6);
@@ -158,7 +178,7 @@ function handleFrame(f) {
       DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
       if (DATA[mode].length > MAX_SAMPLES) DATA[mode].splice(0, DATA[mode].length - MAX_SAMPLES);
       stCounters.total++;
-      if (!running) { running = true; startedAt = Date.now(); }
+      unsaved = true;   /* nunca muda running: só START/STOP decidem a medição */
       break;
     }
     case 1: stCounters.timeouts++; log.t(I18N.t("log.timeout", { seq, us: timeoutUs() })); break;
@@ -176,13 +196,105 @@ function decodeText(chunk) {
 
 function handleText(t) {
   if (!t || !t.startsWith("#")) return;
-  if (t.startsWith("#STAT")) { parseStat(t); log.m(t); return; }
+  if (t.startsWith("#STAT")) {
+    /* O STAT automático (a cada 2 s) só atualiza devInfo: no log ele expulsaria
+       os eventos que importam. O pedido manual continua aparecendo. */
+    parseStat(t);
+    if (logNextStat) { logNextStat = false; log.m(t); }
+    return;
+  }
   if (t.startsWith("#VER")) {
     devInfo.ver = t.replace(/^#VER\s*/i, "").trim() || null;
     log.m(t);
     return;
   }
-  log.m(t);
+  (t.startsWith("#ERR") ? log.e : log.m)(t);
+  settleReply(t);
+}
+
+/* ============================ comandos com resposta ============================ */
+/* O firmware responde a cada linha, na ordem, com #ACK <cmd> ... ou #ERR ...;
+   a resposta é casada com o comando mais antigo ainda pendente. */
+function settleReply(t) {
+  const w = waiters[0];
+  if (!w) return;
+  if (t.startsWith("#ACK " + w.cmd)) { dropWaiter(w); w.resolve(t); }
+  else if (t.startsWith("#ERR")) { dropWaiter(w); w.reject(new Error(I18N.t("log.cmdErr", { cmd: w.cmd, msg: t }))); }
+}
+
+function dropWaiter(w) {
+  clearTimeout(w.timer);
+  const i = waiters.indexOf(w);
+  if (i >= 0) waiters.splice(i, 1);
+}
+
+function rejectAllWaiters(msg) {
+  while (waiters.length) { const w = waiters[0]; dropWaiter(w); w.reject(new Error(msg)); }
+}
+
+/* Envia uma linha e resolve com o texto do #ACK. Rejeita com #ERR ou sem resposta. */
+async function command(line, cmd) {
+  const reply = new Promise((resolve, reject) => {
+    const w = { cmd, resolve, reject };
+    w.timer = setTimeout(() => { dropWaiter(w); reject(new Error(I18N.t("log.noReply", { cmd }))); }, replyTimeoutMs);
+    waiters.push(w);
+  });
+  if (!writer) rejectAllWaiters(I18N.t("log.noReply", { cmd }));
+  else {
+    try { await sendLine(line); }
+    catch (e) { rejectAllWaiters(I18N.t("log.noReply", { cmd }) + " " + e); }
+  }
+  return reply;
+}
+
+/* Configuração no formato de readConfig(), a partir dos valores do firmware. */
+function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us) {
+  return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us };
+}
+
+/* "#ACK CONF up f c 200000 100000" -> configuração confirmada. */
+function parseAckConf(t) {
+  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)/.exec(t);
+  return m ? cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5])) : null;
+}
+
+const confLine = () =>
+  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${$("cfg-timeout").value}`;
+
+async function applyConf() {
+  const cfg = parseAckConf(await command(confLine(), "CONF"));
+  if (!cfg) throw new Error(I18N.t("log.noReply", { cmd: "CONF" }));
+  deviceCfg = cfg;
+  if (running) sessionCfg = cfg;
+  return cfg;
+}
+
+function clearData() {
+  DATA.click.length = 0; DATA.motion.length = 0;
+  stCounters = { total: 0, timeouts: 0, drops: 0 };
+  devInfo.order = 0; devInfo.stray = 0;
+  unsaved = false;
+}
+
+/* START: confirma o descarte, envia CONF, espera o ACK, limpa e só então inicia.
+   A limpeza vem antes do START para nenhuma amostra nova cair no meio dela. */
+async function startMeasurement() {
+  const hasData = DATA.click.length > 0 || DATA.motion.length > 0;
+  if (unsaved && hasData && !confirm(I18N.t("confirm.discard"))) return;
+  try {
+    await applyConf();
+    clearData();
+    await command("START", "START");
+  } catch (e) {
+    log.e(e.message);
+    redraw();
+    return;
+  }
+  sessionCfg = deviceCfg;
+  startedAt = Date.now();
+  elapsedFinal = 0;
+  running = true;
+  redraw();
 }
 
 function parseStat(t) {
@@ -267,11 +379,12 @@ async function connect() {
 
 async function disconnect() {
   clearInterval(autoStatTimer);
+  rejectAllWaiters(I18N.t("log.disconnected"));
   if (reader) { try { await reader.releaseLock(); } catch {} reader = null; }
   if (writer) { try { await writer.releaseLock(); } catch {} writer = null; }
   if (port) { try { await port.close(); } catch {} port = null; }
+  stopClock();
   setUi(false);
-  running = false;
   log.m(I18N.t("log.disconnected"));
 }
 
@@ -296,6 +409,10 @@ function setUi(on) {
 }
 
 /* ============================ presets de config ============================ */
+/* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
+   depois do RESET. tests/app.smoke.mjs confere que os dois não divergem. */
+const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000);
+
 /* mode: null = preserva o eixo atual. holdoff em ms (a UI usa ms, o firmware µs). */
 const PRESETS = {
   fita:    { t0pull: "up", edge: "f", mode: "c", holdoff: 200 },
@@ -336,6 +453,24 @@ function cfgNote() {
   const pnote = $("cfg-preset-note");
   pnote.textContent = key ? I18N.t(`cfg.preset.note.${key}`) : "";
   pnote.classList.toggle("hidden", !key);
+}
+
+/* RESET: o firmware para, zera os contadores e volta ao CFG_DEFAULT. Depois do
+   ACK a tela recebe o mesmo padrão, para tela e dispositivo concordarem.
+   As amostras ficam no app: podem ainda não ter sido exportadas. */
+async function resetDevice() {
+  try { await command("RESET", "RESET"); }
+  catch (e) { log.e(e.message); return; }
+  stopClock();
+  $("cfg-t0pull").value = FW_DEFAULT.t0pull;
+  $("cfg-edge").value = FW_DEFAULT.edge;
+  $("cfg-mode").value = FW_DEFAULT.mode;
+  $("cfg-holdoff").value = FW_DEFAULT.holdoff_ms;
+  $("cfg-timeout").value = FW_DEFAULT.timeout_us;
+  deviceCfg = FW_DEFAULT;
+  cfgNote();
+  log.m(I18N.t("log.resetDone"));
+  redraw();
 }
 
 /* ============================ zoom do pinout ============================ */
@@ -488,17 +623,12 @@ function bindUI() {
     applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 
   $("btn-apply").onclick = async () => {
-    await sendLine(`CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${$("cfg-timeout").value}`);
+    try { await applyConf(); } catch (e) { log.e(e.message); }
   };
-  $("btn-start").onclick = async () => { running = true; startedAt = Date.now(); await sendLine("START"); };
-  $("btn-stop").onclick  = async () => { running = false; await sendLine("STOP"); };
-  $("btn-stat").onclick  = async () => { await sendLine("STAT"); };
-  $("btn-reset").onclick = async () => {
-    $("cfg-holdoff").value = 200;
-    $("cfg-timeout").value = 100000;
-    cfgNote();
-    await sendLine("RESET");
-  };
+  $("btn-start").onclick = startMeasurement;
+  $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
+  $("btn-stat").onclick  = async () => { logNextStat = true; await sendLine("STAT"); };
+  $("btn-reset").onclick = resetDevice;
 
   $("cfg-preset").addEventListener("change", (e) => {
     if (e.target.value) applyPreset(e.target.value);
@@ -512,10 +642,10 @@ function bindUI() {
     if (btn) btn.onclick = () => exportReport(kind);
   });
   $("btn-clear").onclick = () => {
-    DATA.click.length = 0; DATA.motion.length = 0;
-    stCounters = { total: 0, timeouts: 0, drops: 0 };
-    devInfo.order = 0; devInfo.stray = 0;
-    setUi(false); setUi(true); redraw();
+    clearData();
+    if (running) startedAt = Date.now();          /* segue medindo, a partir de zero */
+    else { sessionCfg = null; elapsedFinal = 0; startedAt = 0; }
+    setUi(Boolean(port)); redraw();
   };
 
   // redraw em intervalos curtos para acompanhar tráfego alto
@@ -536,9 +666,9 @@ function reportContext() {
   return {
     data: DATA,
     counters: stCounters,
-    config: readConfig(),
+    config: sessionCfg || readConfig(),
     dev: devInfo,
-    elapsedMs: running && startedAt ? Date.now() - startedAt : 0
+    elapsedMs: elapsedNow()
   };
 }
 
@@ -546,6 +676,7 @@ function exportReport(kind) {
   const out = Report.build(reportContext());
   const type = out.mime[kind];
   download(blob(out[kind], type), `${I18N.t("exp.csvName")}_${ts()}.${out.ext[kind]}`, type);
+  unsaved = false;
 }
 
 function readConfig() {
