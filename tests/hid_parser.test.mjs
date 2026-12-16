@@ -15,9 +15,9 @@ const exe = join(dir, process.platform === "win32" ? "hid_parser_test.exe" : "hi
 try {
   const build = spawnSync(cc, [
     "-std=c99", "-Wall", "-Wextra", "-Werror",
-    "-I", join(root, "firmware-ch32v307", "USB_Host"),
+    "-I", join(root, "firmware-ch32v307", "src"),
     join(root, "tests", "hid_parser.test.c"),
-    join(root, "firmware-ch32v307", "USB_Host", "hid_report_parser.c"),
+    join(root, "firmware-ch32v307", "src", "hid_report_parser.c"),
     "-o", exe
   ], { stdio: "inherit" });
   if (build.error) { console.error("gcc nao encontrado: " + build.error.message); process.exit(2); }

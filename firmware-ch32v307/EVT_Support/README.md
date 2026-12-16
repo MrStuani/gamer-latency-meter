@@ -1,11 +1,14 @@
 # CH32V307 EVT package (WCH)
 
-These files are **Nanjing WCH Microelectronics Co., Ltd**'s property. They are
-part of this repository **unmodified**, copied from the official CH32V307
-evaluation-kit archive so that `firmware-ch32v307/` compiles out of the box.
+These files are **Nanjing WCH Microelectronics Co., Ltd**'s property, copied
+from the official CH32V307 evaluation-kit archive so that `firmware-ch32v307/`
+compiles out of the box. All of them are **unmodified** except
+`Debug/debug.c`, which sends `printf` to the USB CDC port when the firmware is
+built with `CDC_PRINT`.
 
-They are **not** covered by this project's MIT license — see
-[`NOTICE`](../../NOTICE) at the repository root.
+They are **not** covered by this project's MIT license. The repository root
+[`NOTICE`](../../NOTICE) lists every WCH file in `firmware-ch32v307/`, which
+ones were modified and how.
 
 | | |
 |---|---|
@@ -15,17 +18,19 @@ They are **not** covered by this project's MIT license — see
 
 ## Replacing with your own copy
 
-Delete this directory (plus `../USB_Host/` and `../USB_Device/`), extract the
-official `CH32V307EVT.ZIP`, and put them back at the same paths.
+The unmodified files can be replaced by the same files from the official
+`CH32V307EVT.ZIP` (`EVT/EXAM/SRC/...`), at the same paths. Keep this
+`Debug/debug.c`, or re-apply its `CDC_PRINT` branch, or the debug log goes to
+the UART instead of USB.
 
-Only these paths are actually used by the build (`Makefile`, `INCLUDES` /
-`LDSCRIPT`):
+`../USB_Host/` and `../USB_Device/` are **not** drop-in copies of the EVT
+package: most of their files were changed for this firmware (see `NOTICE`).
+
+Only these paths are used by the build (`Makefile`, `build.ps1`):
 
     EVT_Support/Core
     EVT_Support/Debug
     EVT_Support/Peripheral/inc
+    EVT_Support/Peripheral/src   (gpio, rcc, tim, usart, misc)
+    EVT_Support/Startup/startup_ch32v30x_D8C.S
     EVT_Support/Ld/Link.ld
-    USB_Host/
-
-`USB_Device/` is present in the repository but is not compiled by this
-firmware — it is kept with the rest of the untouched package.

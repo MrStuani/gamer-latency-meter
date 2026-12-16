@@ -295,11 +295,13 @@ get trusted click/XY → report latency numbers on your own bench.
 
 ## License
 
-This project's own code — web app, RP2350 firmware, tests and docs — is
-[MIT](LICENSE) © 2026 MrStuani.
+This project's own code — web app, RP2350 firmware, the CH32V307 application
+(`firmware-ch32v307/src/main.c`, `src/hid_report_parser.*` and the build
+scripts), tests and docs — is [MIT](LICENSE) © 2026 MrStuani.
 
-The `firmware-ch32v307/EVT_Support/`, `USB_Host/` and `USB_Device/` trees are
-WCH's, redistributed unmodified from the official `CH32V307EVT.ZIP` so the
-firmware builds out of the box. **They are not covered by the MIT grant and
-carry no license from WCH** — see [NOTICE](NOTICE) for the details and for how
-to swap in your own copy.
+The rest of `firmware-ch32v307/` (`EVT_Support/`, `USB_Host/`, `USB_Device/`
+and the startup/interrupt files in `src/`) comes from WCH's official
+`CH32V307EVT.ZIP`. Most of it is unmodified; some files were adapted for this
+firmware. **None of it is covered by the MIT grant and WCH states no license
+for it.** [NOTICE](NOTICE) lists each file as unmodified or modified, with
+what changed.

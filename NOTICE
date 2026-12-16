@@ -6,20 +6,42 @@ Copyright (c) 2026 MrStuani. Licensed under the [MIT License](LICENSE).
 
 This covers the web app (`index.html`, `app.js`, `i18n.js`, `style.css`,
 `report.js`), the RP2350 meter firmware (`firmware-rp2350/`), the tests
-(`tests/`) and the documentation (`docs/`).
+(`tests/`), the documentation (`docs/`) and these CH32V307 files, written for
+this project:
+
+    firmware-ch32v307/src/main.c
+    firmware-ch32v307/src/hid_report_parser.c
+    firmware-ch32v307/src/hid_report_parser.h
+    firmware-ch32v307/Makefile
+    firmware-ch32v307/build.ps1
 
 ## Third-party files: WCH CH32V307 EVT package
 
-The following paths are **not** covered by this project's MIT license:
+Every other file under `firmware-ch32v307/` comes from the official CH32V307
+evaluation-kit archive published by **Nanjing WCH Microelectronics Co., Ltd**
+(WCH). They are **not** covered by this project's MIT license. Some are
+redistributed unmodified; others were changed for this firmware and are
+derivative works of the WCH originals. The comparison below is against the
+`EVT/EXAM` tree of the upstream repository.
 
-    firmware-ch32v307/EVT_Support/
-    firmware-ch32v307/USB_Host/
-    firmware-ch32v307/USB_Device/
+**Unmodified** (byte-identical to the WCH originals, line endings aside):
 
-They belong to **Nanjing WCH Microelectronics Co., Ltd** (WCH) and are
-redistributed here **unmodified**, straight from the official evaluation-kit
-archive published by WCH, so that `firmware-ch32v307/` builds without an extra
-download step.
+    firmware-ch32v307/EVT_Support/        (everything except Debug/debug.c)
+    firmware-ch32v307/USB_Device/usb_desc.c
+    firmware-ch32v307/USB_Device/usb_desc.h
+    firmware-ch32v307/src/system_ch32v30x.c
+    firmware-ch32v307/src/system_ch32v30x.h
+
+**Modified for this project** (based on the named EVT example):
+
+| File | Based on | Change |
+|---|---|---|
+| `EVT_Support/Debug/debug.c` | `EXAM/SRC/Debug` | `printf` goes to the USB CDC port when built with `CDC_PRINT` |
+| `USB_Host/ch32v30x_usbhs_host.c/.h` | `USB/USBHS/HOST_KM` | `USBHSH_GetEndpData` takes the caller's buffer size and bounds the copy |
+| `USB_Host/usb_host_config.h` | `USB/USBHS/HOST_*` examples | HID layout fields per interface, project settings |
+| `USB_Host/usb_host_hid.c/.h` | `USB/USBFS/HOST_KM` | reduced to SET_PROTOCOL, SET_IDLE and GET_DESCRIPTOR(Report) |
+| `USB_Device/ch32v30x_usbfs_device.c/.h` | `USB/USBFS/DEVICE/SimulateCDC` | CDC used only as a debug/log port |
+| `src/ch32v30x_it.c/.h`, `src/ch32v30x_conf.h` | the `User/` template every EVT example ships | interrupt handlers and peripheral includes for this firmware |
 
 - Upstream project: <https://github.com/openwch/ch32v307>
 - Official package: `CH32V307EVT.ZIP` (CH32V307 evaluation board description and
@@ -29,14 +51,14 @@ download step.
 
 **These files ship without a license.** The upstream `openwch/ch32v307`
 repository has no `LICENSE` file, and the EVT archive distributed by WCH does
-not state redistribution terms either. Redistribution rights for them are
-therefore unverified. This notice exists to make that explicit rather than
-imply a grant that nobody has verified.
+not state redistribution terms either. Redistribution rights for them, and for
+the modified copies, are therefore unverified. This notice exists to make that
+explicit rather than imply a grant that nobody has verified.
 
-If you need a legally clean tree, delete those three directories and drop in
-your own copy from the official WCH download. The build only really needs
-`EVT_Support/{Core,Debug,Peripheral/inc,Ld}` and `USB_Host/` — see
-`firmware-ch32v307/EVT_Support/README.md` for the exact include paths.
+The unmodified files can be replaced with your own copy from the official WCH
+download at the same paths. The modified files cannot be swapped for the
+originals without losing what this firmware needs: the table above says what
+each one changes.
 
 Issues asking WCH to state the terms are welcome:
 <https://github.com/openwch/ch32v307/issues>
