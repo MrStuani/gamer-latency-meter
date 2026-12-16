@@ -159,11 +159,15 @@ The report generator is pure and lives in [`report.js`](report.js) (`Report.buil
 the tests run in Node with no dependencies:
 
 ```bash
-node tests/report.test.mjs    # 110 checks: units, percentiles, locale, 4 formats
-node tests/i18n.test.mjs      # 180 checks: key parity across the 10 languages
-node tests/app.smoke.mjs      # 56 checks: app.js in a fake DOM, frames -> export
+node tests/report.test.mjs      # units, percentiles, locale, the 4 formats
+node tests/i18n.test.mjs        # key parity across the 10 languages, every key in use exists
+node tests/app.smoke.mjs        # app.js in a fake DOM: frames -> stats -> export, START/STOP/RESET
+node tests/hid_parser.test.mjs  # CH32 HID descriptor parser, built with the host gcc
 node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eyeball
 ```
+
+The same tests, plus a build of the RP2350 firmware, run on every push and pull
+request (GitHub Actions, `.github/workflows/ci.yml`).
 
 ## Wiring (Pico 2)
 
@@ -175,6 +179,7 @@ node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eye
 <p align="center">
   <img src="https://i.imgur.com/8Y5WN7X.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
 </p>
+
 | Pico 2 pin | Signal | Connects to |
 |---|---|---|
 | `GP2` (pin 4) | `T0` — physical action (switch / photodiode+comparator) | your ground truth |
@@ -200,11 +205,16 @@ the mouse until you see the pulse train.
 
 ### CH32V307 translator (`firmware-ch32v307/`)
 
-RISC-V `rv32imac`, bare-metal USB-HS host (no RTOS). Requires the MounRiver
-RISC-V GCC toolchain (path set in `Makefile` / `build.ps1`):
+RISC-V `rv32imac`, bare-metal USB-HS host (no RTOS). Requires the WCH RISC-V
+GCC that ships with MounRiver Studio (`riscv-none-embed-gcc`; a stock RISC-V GCC
+does not know the `WCH-Interrupt-fast` interrupt attribute). Point
+`WCH_TOOLCHAIN` at its `RISC-V Embedded GCC` folder, or put its `bin` on the
+`PATH`:
 
 ```powershell
-.\build.ps1          # or: make
+$env:WCH_TOOLCHAIN = "C:\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC"
+.\build.ps1                         # or: .\build.ps1 -Toolchain "<folder>"
+make WCH_TOOLCHAIN="<folder>"       # same build with GNU make
 ```
 
 Outputs `ch32v307-usbhid-latency.hex` / `.bin`. Flash with the WCH-LinkE.
