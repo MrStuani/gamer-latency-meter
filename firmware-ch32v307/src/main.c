@@ -115,8 +115,7 @@ static void GPIO_Init_All(void)
     GPIO_Init(GPIOA, &GPIO_InitStructure);
     GPIO_ResetBits(GPIOA, PIN_CLICK);
     GPIO_ResetBits(GPIOA, PIN_DEBUG);
-    /* Both LEDs start dark: a failed enumeration ends in a while(1), which
-       would otherwise freeze the status LED on its last state. */
+    /* Both LEDs start dark: nothing is enumerated yet. */
     GPIO_ResetBits(GPIOA, PIN_LED_STATUS | PIN_LED_CLICK);
 
     GPIO_InitStructure.GPIO_Pin = PIN_MOTION;
@@ -530,6 +529,10 @@ static uint8_t Enumerate_Device(void)
     uint16_t i;
     uint8_t cfg_val;
 
+    /* Start from a clean interface table: a previous failed attempt may have
+       filled part of it. The ISR is idle here (Ctl.InterfaceNum == 0). */
+    memset(&Ctl, 0, sizeof(Ctl));
+
 RETRY:
     Delay_Ms(100);
     cnt++;
@@ -725,6 +728,21 @@ static void LED_Status_Update(void)
 }
 
 /******************************************************************************/
+/* Enumeration retry
+ *
+ * USBHSH_CheckRootHubPortStatus reports ROOT_DEV_CONNECTED only on an attach
+ * EVENT. When enumeration fails with the device still plugged in (flaky EP0,
+ * slow device, or no device at power-up and one plugged later), no new event
+ * comes, so the main loop also retries every ENUM_RETRY_TICKS while the port
+ * still sees a device attached. */
+#define ENUM_RETRY_TICKS  100   /* 1 s at 10 ms per loop */
+
+static uint8_t Port_Attached(void)
+{
+    return (USBHSH->MIS_ST & USBHS_UMS_DEV_ATTACH) != 0;
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -744,6 +762,9 @@ int main(void)
 
     printf("CH32V307 USB HID 8kHz Latency (CDC debug)\r\n");
     printf("Clk: %lu MHz\r\n", (unsigned long)(SystemCoreClock / 1000000));
+
+    uint8_t  need_enum   = 0;
+    uint16_t retry_ticks = 0;
 
     printf("Enumerating...\r\n");
     uint8_t s = Enumerate_Device();
@@ -768,16 +789,17 @@ int main(void)
     }
     else
     {
-        printf("FAIL: 0x%x\r\n", s);
-        while(1);
+        /* No device, or it failed to enumerate: keep running and wait for one
+           (the main loop retries) instead of hanging until a power cycle. */
+        printf("No device (0x%x), waiting for one...\r\n", s);
+        need_enum   = 1;
+        retry_ticks = ENUM_RETRY_TICKS;
     }
 
     TIM2_Motion_Init(10);
     TIM3_Init_8KHz();
 
     printf("Running @ 8kHz\r\n");
-
-    uint8_t need_enum = 0;
 
     while (1)
     {
@@ -803,9 +825,11 @@ g_button_state = 0;
             TIM2->CTLR1 &= ~TIM_CEN;
             TIM2->SWEVGR |= TIM_UG;
 
-            need_enum = 1;
+            need_enum   = 1;
+            retry_ticks = 0;
         }
-        else if ((status == ROOT_DEV_CONNECTED) && need_enum)
+        else if (need_enum &&
+                 ((status == ROOT_DEV_CONNECTED) || ((retry_ticks == 0) && Port_Attached())))
         {
             printf("Device detected, re-enumerating...\r\n");
             s = Enumerate_Device();
@@ -828,9 +852,10 @@ g_button_state = 0;
             else
             {
                 printf("Re-enum failed 0x%x, retrying...\r\n", s);
-                Delay_Ms(100);
+                retry_ticks = ENUM_RETRY_TICKS;
             }
         }
+        if (retry_ticks) retry_ticks--;
 
         LED_Status_Update();
 
