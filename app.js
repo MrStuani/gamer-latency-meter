@@ -402,6 +402,10 @@ function setUi(on) {
 }
 
 /* ============================ presets de config ============================ */
+/* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
+   depois do RESET. tests/app.smoke.mjs confere que os dois não divergem. */
+const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000);
+
 /* mode: null = preserva o eixo atual. holdoff em ms (a UI usa ms, o firmware µs). */
 const PRESETS = {
   fita:    { t0pull: "up", edge: "f", mode: "c", holdoff: 200 },
@@ -442,6 +446,24 @@ function cfgNote() {
   const pnote = $("cfg-preset-note");
   pnote.textContent = key ? I18N.t(`cfg.preset.note.${key}`) : "";
   pnote.classList.toggle("hidden", !key);
+}
+
+/* RESET: o firmware para, zera os contadores e volta ao CFG_DEFAULT. Depois do
+   ACK a tela recebe o mesmo padrão, para tela e dispositivo concordarem.
+   As amostras ficam no app: podem ainda não ter sido exportadas. */
+async function resetDevice() {
+  try { await command("RESET", "RESET"); }
+  catch (e) { log.e(e.message); return; }
+  stopClock();
+  $("cfg-t0pull").value = FW_DEFAULT.t0pull;
+  $("cfg-edge").value = FW_DEFAULT.edge;
+  $("cfg-mode").value = FW_DEFAULT.mode;
+  $("cfg-holdoff").value = FW_DEFAULT.holdoff_ms;
+  $("cfg-timeout").value = FW_DEFAULT.timeout_us;
+  deviceCfg = FW_DEFAULT;
+  cfgNote();
+  log.m(I18N.t("log.resetDone"));
+  redraw();
 }
 
 /* ============================ zoom do pinout ============================ */
@@ -599,12 +621,7 @@ function bindUI() {
   $("btn-start").onclick = startMeasurement;
   $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
   $("btn-stat").onclick  = async () => { await sendLine("STAT"); };
-  $("btn-reset").onclick = async () => {
-    $("cfg-holdoff").value = 200;
-    $("cfg-timeout").value = 100000;
-    cfgNote();
-    await sendLine("RESET");
-  };
+  $("btn-reset").onclick = resetDevice;
 
   $("cfg-preset").addEventListener("change", (e) => {
     if (e.target.value) applyPreset(e.target.value);

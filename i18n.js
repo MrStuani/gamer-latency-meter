@@ -146,6 +146,7 @@ I18N_STRINGS.en = {
   "log.dropped": "#{seq} DROPPED (T0 overwritten)",
   "log.cmdErr": "{cmd} rejected by the device: {msg}",
   "log.noReply": "no reply from the device to {cmd}; nothing was changed",
+  "log.resetDone": "device back to its defaults; the screen now shows the same settings",
   "confirm.discard": "Some samples have not been exported yet. Start a new measurement and discard them?",
 
   "note.upFall": "T0 with pull-up and edge = falling: the physical action switches off — classic contact-switch combination.",
@@ -285,6 +286,7 @@ I18N_STRINGS.pt = {
   "log.dropped": "#{seq} DROPPED (T0 sobrescrito)",
   "log.cmdErr": "{cmd} recusado pelo dispositivo: {msg}",
   "log.noReply": "o dispositivo não respondeu ao {cmd}; nada foi alterado",
+  "log.resetDone": "dispositivo voltou ao padrão; a tela agora mostra a mesma configuração",
   "confirm.discard": "Há amostras que ainda não foram exportadas. Iniciar uma nova medição e descartá-las?",
 
   "note.upFall": "T0 com pull-up e borda = descida: ação física desliga — combinação clássica de chave de contato.",
@@ -424,6 +426,7 @@ I18N_STRINGS.es = {
   "log.dropped": "#{seq} DROPPED (T0 sobrescrito)",
   "log.cmdErr": "{cmd} rechazado por el dispositivo: {msg}",
   "log.noReply": "el dispositivo no respondió a {cmd}; no se cambió nada",
+  "log.resetDone": "el dispositivo volvió a sus valores predeterminados; la pantalla muestra la misma configuración",
   "confirm.discard": "Hay muestras que aún no se exportaron. ¿Iniciar una nueva medición y descartarlas?",
 
   "note.upFall": "T0 con pull-up y borde = bajada: la acción física se apaga — combinación clásica de interruptor de contacto.",
@@ -563,6 +566,7 @@ I18N_STRINGS.fr = {
   "log.dropped": "#{seq} DROPPED (T0 écrasé)",
   "log.cmdErr": "{cmd} refusé par l'appareil : {msg}",
   "log.noReply": "l'appareil n'a pas répondu à {cmd} ; rien n'a été modifié",
+  "log.resetDone": "l'appareil est revenu à ses réglages par défaut ; l'écran affiche les mêmes réglages",
   "confirm.discard": "Certains échantillons n'ont pas encore été exportés. Démarrer une nouvelle mesure et les supprimer ?",
 
   "note.upFall": "T0 en pull-up et front = descente : l'action physique coupe — combinaison classique d'interrupteur de contact.",
@@ -702,6 +706,7 @@ I18N_STRINGS.de = {
   "log.dropped": "#{seq} DROPPED (T0 überschrieben)",
   "log.cmdErr": "{cmd} vom Gerät abgelehnt: {msg}",
   "log.noReply": "keine Antwort des Geräts auf {cmd}; nichts wurde geändert",
+  "log.resetDone": "Gerät auf Standardwerte zurückgesetzt; die Anzeige zeigt jetzt dieselben Einstellungen",
   "confirm.discard": "Einige Messwerte wurden noch nicht exportiert. Neue Messung starten und sie verwerfen?",
 
   "note.upFall": "T0 mit Pull-up und fallender Flanke: die physische Aktion schaltet ab — klassische Taster-Kombination.",
@@ -841,6 +846,7 @@ I18N_STRINGS.it = {
   "log.dropped": "#{seq} DROPPED (T0 sovrascritto)",
   "log.cmdErr": "{cmd} rifiutato dal dispositivo: {msg}",
   "log.noReply": "il dispositivo non ha risposto a {cmd}; nulla è stato modificato",
+  "log.resetDone": "il dispositivo è tornato ai valori predefiniti; lo schermo mostra la stessa configurazione",
   "confirm.discard": "Alcuni campioni non sono ancora stati esportati. Avviare una nuova misura e scartarli?",
 
   "note.upFall": "T0 con pull-up e fronte = discesa: l'azione fisica si spegne — combinazione classica da interruttore di contatto.",
@@ -980,6 +986,7 @@ I18N_STRINGS.zh = {
   "log.dropped": "#{seq} 已丢弃（T0 被覆盖）",
   "log.cmdErr": "设备拒绝了 {cmd}：{msg}",
   "log.noReply": "设备未响应 {cmd}；未做任何更改",
+  "log.resetDone": "设备已恢复默认设置；界面已显示相同的配置",
   "confirm.discard": "有些样本尚未导出。要开始新的测量并丢弃它们吗？",
 
   "note.upFall": "T0 上拉且边沿为下降沿：物理动作断开——接触开关的经典组合。",
@@ -1119,6 +1126,7 @@ I18N_STRINGS.ja = {
   "log.dropped": "#{seq} ドロップ（T0 が上書きされました）",
   "log.cmdErr": "デバイスが {cmd} を拒否しました: {msg}",
   "log.noReply": "デバイスが {cmd} に応答しません。何も変更されていません",
+  "log.resetDone": "デバイスを既定値に戻しました。画面にも同じ設定を表示しています",
   "confirm.discard": "まだエクスポートしていないサンプルがあります。破棄して新しい測定を開始しますか？",
 
   "note.upFall": "T0 プルアップ + 立ち下がりエッジ：物理的アクションで遮断——接触スイッチの定番構成。",
@@ -1258,6 +1266,7 @@ I18N_STRINGS.ko = {
   "log.dropped": "#{seq} 드롭됨 (T0 덮어씀)",
   "log.cmdErr": "장치가 {cmd}을(를) 거부했습니다: {msg}",
   "log.noReply": "장치가 {cmd}에 응답하지 않았습니다. 변경된 것이 없습니다",
+  "log.resetDone": "장치가 기본값으로 돌아갔습니다. 화면에도 같은 설정이 표시됩니다",
   "confirm.discard": "아직 내보내지 않은 샘플이 있습니다. 버리고 새 측정을 시작할까요?",
 
   "note.upFall": "T0 풀업 + 하강 엣지: 물리적 동작이 차단됨 — 접점 스위치의 전형적인 조합.",
@@ -1397,6 +1406,7 @@ I18N_STRINGS.ru = {
   "log.dropped": "#{seq} ПОТЕРЯНО (T0 перезаписан)",
   "log.cmdErr": "Устройство отклонило {cmd}: {msg}",
   "log.noReply": "устройство не ответило на {cmd}; ничего не изменено",
+  "log.resetDone": "устройство вернулось к настройкам по умолчанию; на экране те же настройки",
   "confirm.discard": "Часть измерений ещё не экспортирована. Начать новое измерение и удалить их?",
 
   "note.upFall": "T0 с pull-up и спадающим фронтом: физическое действие отключается — классическая комбинация контактного переключателя.",

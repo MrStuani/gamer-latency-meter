@@ -60,7 +60,7 @@ CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us>
     t0pull     f | up | down
     edge       r | f            (qual borda do T0 conta como "ação")
     mode       c | m            (eixo em teste: c=CLICK  m=MOTION)
-    holdoff_us µs (debounce negativo pós-medição, default 2000)
+    holdoff_us µs (debounce negativo pós-medição, default 200000 = 200 ms)
     timeout_us µs (watchdog T0→T1,        default 100000)
 
 START          (rearma os SMs e inicia medição)
@@ -72,8 +72,8 @@ RESET          (volta à config default)
 
 Exemplos:
 ```
-CONF f r c 2000 100000
-CONF up f m 2000 100000
+CONF f r c 200000 100000
+CONF up f m 200000 100000
 START
 ```
 

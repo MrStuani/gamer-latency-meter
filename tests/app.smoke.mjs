@@ -317,5 +317,51 @@ ok("frame atrasado nao reativa", get("running") === false);
 get("refreshStats")();
 ok("frame atrasado nao zera a duracao", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));
 
+/* ---------- RESET: tela e dispositivo terminam com a mesma configuracao ---------- */
+for (const id of ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"]) delete VALUES[id];
+const setCfg = (v) => Object.entries(v).forEach(([id, x]) => { cache.get(id).value = x; });
+const cfgNow = () => ["cfg-t0pull", "cfg-edge", "cfg-mode", "cfg-holdoff", "cfg-timeout"].map((id) => String(cache.get(id).value));
+setCfg({ "cfg-t0pull": "up", "cfg-edge": "f", "cfg-mode": "m", "cfg-holdoff": "50", "cfg-timeout": "5000" });
+await startOk();
+get("startedAt -= 3000");
+sent.length = 0;
+p = click("btn-reset");
+await tick();
+ok("RESET envia RESET", sent[0] === "RESET", sent);
+ok("RESET espera o ACK antes de mexer na tela", cfgNow().join(" ") === "up f m 50 5000", cfgNow());
+feed("#ACK RESET");
+await p;
+ok("RESET poe o padrao do firmware na tela", cfgNow().join(" ") === "f r c 200 100000", cfgNow());
+ok("RESET reconhece o preset", String(cache.get("cfg-preset").value) === "gx", cache.get("cfg-preset").value);
+const rdev = get("deviceCfg");
+ok("RESET atualiza a config do dispositivo", rdev.t0pull === "f" && rdev.edge === "r" && rdev.mode === "c" &&
+   rdev.holdoff_us === 200000 && rdev.timeout_us === 100000, rdev);
+ok("RESET para a medicao", get("running") === false);
+get("refreshStats")();
+ok("RESET congela a duracao", tile("st-elapsed") === "3,0 s", tile("st-elapsed"));
+ok("RESET nao apaga amostras", get("DATA.click.length") >= 0 && get("reportContext()").elapsedMs >= 3000);
+
+/* sem ACK, a tela nao muda */
+setCfg({ "cfg-holdoff": "50" });
+await click("btn-reset");
+ok("RESET sem resposta nao mexe na tela", cfgNow()[3] === "50", cfgNow());
+ok("RESET sem resposta aparece no log", logs()[0].cls === "e" && logs()[0].text.includes("RESET"), logs()[0]);
+
+/* ---------- FW_DEFAULT do app = CFG_DEFAULT do firmware ---------- */
+const fw = src("firmware-rp2350/main.c");
+const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(fw);
+const fwDef = get("FW_DEFAULT");
+ok("CFG_DEFAULT encontrado no firmware", Boolean(m));
+if (m) {
+  const pull = { PULL_FLOAT: "f", PULL_UP: "up", PULL_DOWN: "down" }[m[1]];
+  const edge = m[2] === "true" ? "r" : "f";
+  const mode = m[3] === "0" ? "c" : "m";
+  ok("FW_DEFAULT igual ao CFG_DEFAULT",
+     fwDef.t0pull === pull && fwDef.edge === edge && fwDef.mode === mode &&
+     fwDef.holdoff_us === Number(m[4]) && fwDef.timeout_us === Number(m[5]), [m.slice(1), fwDef]);
+}
+ok("firmware inicia com CFG_DEFAULT", /static const cfg_t CFG_DEFAULT\s*=\s*CFG_DEFAULT_INIT;/.test(fw) &&
+   /static cfg_t cfg\s*=\s*CFG_DEFAULT_INIT;/.test(fw));
+
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
