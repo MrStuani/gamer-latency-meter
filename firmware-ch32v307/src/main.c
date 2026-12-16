@@ -6,6 +6,9 @@
  *   PA0 — click level (HIGH = pressed)
  *   PA1 — motion pulse (TIM2 CH2 one-shot, ~10us, 100% hardware)
  *   PA2 — ISR debug toggle (measure ISR duration on oscilloscope)
+ *   PA4 — status LED (off = not enumerated, blink = real USB IN errors,
+ *         solid = polling healthy; a NAK from an idle mouse is not an error)
+ *   PA5 — click LED, bit-exact copy of PA0 in the same atomic write
  */
 
 #include "usb_host_config.h"
@@ -17,6 +20,16 @@
 #define PIN_CLICK       GPIO_Pin_0
 #define PIN_MOTION      GPIO_Pin_1
 #define PIN_DEBUG       GPIO_Pin_2
+/* Status LED: decided by the 10 ms main loop, the 8 kHz ISR only publishes
+   g_usb_err. */
+#define PIN_LED_STATUS  GPIO_Pin_4
+/* Click LED: rides in the SAME atomic write as PA0, so it is bit-exact with
+   it — no extra delay, no extra bus cycle on the 8 kHz path. Wire the anode
+   to the pin and the cathode through a resistor to GND (active high, same as
+   the click level). */
+#define PIN_LED_CLICK   GPIO_Pin_5
+#define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
+#define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
 /* Boot-keyboard report is 8 bytes (modifier, reserved, 6 keycodes); it sizes
    s_hid_buf and bounds the key scan loop. */
@@ -77,6 +90,12 @@ volatile uint8_t g_det_n       = 0;   /* consecutive equal cands       */
    window elapses so plugging a mouse provokes nothing on the scope. */
 volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
 
+/* A real USB IN transfer failed (a NAK does not count: that is a mouse sitting
+   still, and the firmware already treats >100 ms without data as "idle").
+   Written only inside the failure branch of the ISR, so the 8 kHz success path
+   gains no instruction at all. The 10 ms loop consumes and clears it. */
+volatile uint8_t g_usb_err = 0;
+
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
 static uint8_t s_ep_toggle = 0;
 
@@ -84,18 +103,21 @@ static uint8_t s_ep_toggle = 0;
    are already defined in ch32v30x_usbhs_host.h (guarded by DEF_USB_GEN_ENUM_CMD) */
 
 /******************************************************************************/
-/* GPIO Init — PA0/PA2 output, PA1 alternate function (TIM2 CH2) */
+/* GPIO Init — PA0/PA2/PA4/PA5 output, PA1 alternate function (TIM2 CH2) */
 static void GPIO_Init_All(void)
 {
     GPIO_InitTypeDef GPIO_InitStructure = {0};
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA, ENABLE);
 
-    GPIO_InitStructure.GPIO_Pin = PIN_CLICK | PIN_DEBUG;
+    GPIO_InitStructure.GPIO_Pin = PIN_CLICK | PIN_DEBUG | PIN_LED_STATUS | PIN_LED_CLICK;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;
     GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
     GPIO_Init(GPIOA, &GPIO_InitStructure);
     GPIO_ResetBits(GPIOA, PIN_CLICK);
     GPIO_ResetBits(GPIOA, PIN_DEBUG);
+    /* Both LEDs start dark: a failed enumeration ends in a while(1), which
+       would otherwise freeze the status LED on its last state. */
+    GPIO_ResetBits(GPIOA, PIN_LED_STATUS | PIN_LED_CLICK);
 
     GPIO_InitStructure.GPIO_Pin = PIN_MOTION;
     GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;
@@ -330,19 +352,19 @@ void TIM3_IRQHandler(void)
                 if (buttons)
                 {
                     if (!g_button_state)
-                        GPIOA->BSHR = PIN_CLICK;
+                        CLICK_OUT_HIGH();
                     g_button_state = 1;
                 }
                 else
                 {
                     if (g_button_state)
-                        GPIOA->BCR = PIN_CLICK;
+                        CLICK_OUT_LOW();
                     g_button_state = 0;
                 }
             }
             else if (g_button_state)
             {
-                GPIOA->BCR = PIN_CLICK;
+                CLICK_OUT_LOW();
                 g_button_state = 0;
             }
 
@@ -392,28 +414,32 @@ void TIM3_IRQHandler(void)
                 if (any_key)
                 {
                     if (!g_button_state)
-                        GPIOA->BSHR = PIN_CLICK;
+                        CLICK_OUT_HIGH();
                     g_button_state = 1;
                 }
                 else
                 {
                     if (g_button_state)
-                        GPIOA->BCR = PIN_CLICK;
+                        CLICK_OUT_LOW();
                     g_button_state = 0;
                 }
             }
             else if (g_button_state)
             {
-                GPIOA->BCR = PIN_CLICK;
+                CLICK_OUT_LOW();
                 g_button_state = 0;
             }
         }
     }
     else
     {
+        /* NAK is the normal state of an idle mouse, not a fault. This test sits
+           outside the #if on purpose: it is what separates "idle" from "broken"
+           for the status LED, and HID_CDC_DIAG is 0 in the shipped build. */
+        uint8_t idle_nak = (s == (USB_PID_NAK | ERR_USB_TRANSFER));
 #if HID_CDC_DIAG
         g_diag_age++;
-        if (s == (uint8_t)(USB_PID_NAK | ERR_USB_TRANSFER))
+        if (idle_nak)
             g_diag_nak++;
         else
         {
@@ -421,6 +447,9 @@ void TIM3_IRQHandler(void)
             g_diag_last_err = s;
         }
 #endif
+        if (!idle_nak)
+            g_usb_err = 1;
+
 
         if (s == (USB_PID_STALL | ERR_USB_TRANSFER))
         {
@@ -705,6 +734,50 @@ RETRY:
 }
 
 /******************************************************************************/
+/* Status LED (PA4) — decided here, in the 10 ms loop, never in the ISR
+ *
+ *   dark            nothing enumerated (or unplugged)
+ *   blinking 200 ms a real USB IN error happened; a single lost packet
+ *                   blinks once and then goes back to solid on its own, and
+ *                   sustained errors keep it blinking because every failing
+ *                   poll re-arms it
+ *   solid           enumerated and polling healthy — a mouse sitting still
+ *                   NAKs forever, which is healthy, so this stays solid with
+ *                   no mouse movement
+ *
+ * A frozen mouse is indistinguishable from an idle one over HID (both just
+ * NAK). The click LED on PA5 is the data-path proof: click and it lights. */
+#define LED_BLINK_TICKS  20   /* 200 ms at 10 ms per loop */
+static void LED_Status_Update(void)
+{
+    static uint16_t blink = 0;
+    static uint8_t  lit   = 1;
+
+    if (g_usb_err)
+    {
+        g_usb_err = 0;
+        blink = LED_BLINK_TICKS;
+    }
+
+    if (Dev.bStatus != ROOT_DEV_SUCCESS)
+    {
+        GPIO_ResetBits(GPIOA, PIN_LED_STATUS);
+        blink = 0;
+        lit   = 1;
+        return;
+    }
+
+    if (blink)
+    {
+        lit = !lit;
+        if (--blink == 0) lit = 1;   /* solid again, no further blinking */
+    }
+
+    if (lit) GPIO_SetBits(GPIOA, PIN_LED_STATUS);
+    else     GPIO_ResetBits(GPIOA, PIN_LED_STATUS);
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -730,7 +803,7 @@ int main(void)
     if (s == ERR_SUCCESS)
     {
         g_click_armed = 0;
-        GPIO_ResetBits(GPIOA, PIN_CLICK);
+        CLICK_OUT_LOW();
 #if HID_CDC_DIAG
         g_diag_ok = 0; g_diag_nak = 0; g_diag_err = 0;
         g_diag_last_err = 0; g_diag_age = 0;
@@ -777,7 +850,7 @@ int main(void)
 #endif
 g_button_state = 0;
                 g_click_armed = 0;
-                GPIO_ResetBits(GPIOA, PIN_CLICK);
+                CLICK_OUT_LOW();
 
             /* Stop motion timer and force its output LOW (idle) */
             TIM2->CTLR1 &= ~TIM_CEN;
@@ -794,7 +867,7 @@ g_button_state = 0;
                 need_enum = 0;
                 Dev.bStatus = ROOT_DEV_SUCCESS;
                 g_click_armed = 0;
-                GPIO_ResetBits(GPIOA, PIN_CLICK);
+                CLICK_OUT_LOW();
 #if HID_CDC_DIAG
                 g_diag_ok = 0; g_diag_nak = 0; g_diag_err = 0;
                 g_diag_last_err = 0; g_diag_age = 0;
@@ -811,6 +884,8 @@ g_button_state = 0;
                 Delay_Ms(100);
             }
         }
+
+        LED_Status_Update();
 
         Delay_Ms(10);
         CDC_Flush();
