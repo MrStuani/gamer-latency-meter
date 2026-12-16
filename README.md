@@ -239,7 +239,8 @@ prescaler with the compare preload rising ~10&nbsp;µs after the ISR write).
 HID polling runs at **8&nbsp;kHz** (`bInterval=1` over microframes).
 
 > **Which chip exactly?** The firmware targets the **CH32V30x_D8C** line at
-> **144&nbsp;MHz** (`-DSYSCLK_FREQ=144000000`) — the same EVT support chain,
+> **144&nbsp;MHz** (`SYSCLK_FREQ_144MHz_HSE` in `src/system_ch32v30x.c`; the
+> boot log prints the real value as `Clk:`) — the same EVT support chain,
 > startup and peripheral set (USB-HS host, TIM2/TIM3, GPIO) is shared by the
 > **CH32V307** and the **CH32V305**, so either part works and the prebuilt
 > `.hex`/`.bin` runs on both. Variants only differ in flash/RAM size and

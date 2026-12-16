@@ -18,7 +18,6 @@ TARGET  = ch32v307-usbhid-latency
 DEFS    = -DCH32V30x_D8C -DCDC_PRINT
 MCU     = -march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore
 OPT     = -O2 -g
-F_CPU   = -DSYSCLK_FREQ=144000000
 
 INCLUDES = \
 	-Isrc \
@@ -28,7 +27,7 @@ INCLUDES = \
 	-IEVT_Support/Debug \
 	-IEVT_Support/Peripheral/inc
 
-CFLAGS  = $(MCU) $(DEFS) $(F_CPU) $(INCLUDES) $(OPT) \
+CFLAGS  = $(MCU) $(DEFS) $(INCLUDES) $(OPT) \
 	-Wall -Wno-unused-variable -Wno-unused-function \
 	-fdata-sections -ffunction-sections
 

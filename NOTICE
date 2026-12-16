@@ -29,13 +29,13 @@ derivative works of the WCH originals. The comparison below is against the
     firmware-ch32v307/EVT_Support/        (everything except Debug/debug.c)
     firmware-ch32v307/USB_Device/usb_desc.c
     firmware-ch32v307/USB_Device/usb_desc.h
-    firmware-ch32v307/src/system_ch32v30x.c
     firmware-ch32v307/src/system_ch32v30x.h
 
 **Modified for this project** (based on the named EVT example):
 
 | File | Based on | Change |
 |---|---|---|
+| `src/system_ch32v30x.c` | the `User/` template every EVT example ships | system clock set to 144 MHz (HSE) instead of 96 MHz |
 | `EVT_Support/Debug/debug.c` | `EXAM/SRC/Debug` | `printf` goes to the USB CDC port when built with `CDC_PRINT` |
 | `USB_Host/ch32v30x_usbhs_host.c/.h` | `USB/USBHS/HOST_KM` | `USBHSH_GetEndpData` takes the caller's buffer size and bounds the copy |
 | `USB_Host/usb_host_config.h` | `USB/USBHS/HOST_*` examples | HID layout fields per interface, project settings |
