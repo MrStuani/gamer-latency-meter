@@ -6,7 +6,7 @@
 ┌─────────────┐   T0   ┌────────────────────────────┐  USB-CDC   ┌──────────┐
 │ física/user │ ──────▶│  medidor RP2350 (Pico 2)  │ ◀─────────▶│  página  │
 │ "tradutor"  │        │  PIO 3×SM + FSM           │   WebSerial│   web    │
-│             │T1_CLICK│  0xAA <20-byte frames>    │ ─────────▶│          │
+│             │T1_CLICK│  pacotes v2 (COBS+CRC16)  │ ─────────▶│          │
 │             │T1_MOTN┘└────────────────────────────┘           └──────────┘
 ```
 
@@ -54,7 +54,7 @@ lat_ns        = lat_ciclos × 1e9 / f_clk   (satura em 0xFFFFFFFF ≈ 4,29 s)
 > números**, alimente o T1_MOTION com um gerador de pulso de referência no
 > osciloscópio.
 
-## Protocolo serial (CDC 115200-8N1, Teensy-style binary + texto)
+## Protocolo serial v2 (CDC 115200-8N1; firmware v2.0.0 em diante)
 
 ### host → device (linhas ASCII, terminadas em `\n`)
 
@@ -85,18 +85,47 @@ CONF up f m 200000 100000 0 2000
 START
 ```
 
-### device → host
+### device → host: pacotes
 
-- Texto (respostas a comandos) começa com `#` e termina em `\n`
-  (`#ACK ...`, `#STAT ...`, `#ERR ...`, `#VER ...`).
-- **Frames binários fixos de 20 bytes**, primeiro byte `0xAA` (little-endian):
+Toda mensagem do dispositivo (frame de medição ou resposta de texto) vai num
+pacote (`firmware-rp2350/proto.c`, lido por `parser.js`):
+
+```
+COBS( ver | kind | len_lo | len_hi | payload[len] | crc_lo | crc_hi )  0x00
+
+ver   1  versão do protocolo = 2
+kind  1  1 = frame de medição (len = 20)   2 = texto (ASCII, sem '\n')
+len   2  tamanho do payload, little-endian (máx. 240)
+crc   2  CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF, sem reflexão) de ver..payload, LE
+```
+
+- O **COBS** troca cada `0x00` do conteúdo, então `0x00` só aparece como fim de
+  pacote. O host junta bytes até um `0x00`, decodifica e confere versão,
+  tamanho e CRC. Pacote inválido é descartado e contado (`corrupt`); o
+  próximo `0x00` realinha o stream. Um byte perdido custa só o pacote em que
+  caiu (antes, com frames `0xAA` sem delimitador, podia custar centenas de
+  amostras e gerar uma falsa).
+- **Frames perdidos**: cada `seq` gera exatamente um frame (MEASURE, TIMEOUT,
+  ORDER ou DROPPED), então um buraco no `seq` é frame perdido (`lost` no app).
+- Vetores de referência, conferidos pelos testes dos dois lados:
+  CRC de `"123456789"` = `0x29B1`; o texto `#ACK START` vira
+  `04 02 02 0A 0D 23 41 43 4B 20 53 54 41 52 54 61 75 00`.
+- **Compatibilidade**: o app novo só fala v2. O firmware até a v1.1.0 mandava
+  frames `0xAA` de 20 bytes e linhas terminadas em `\n`; o app reconhece o
+  `#VER ... v1.x` em texto puro e pede para regravar o Pico. Os comandos do
+  host não mudaram.
+
+Texto (respostas a comandos) começa com `#` (`#ACK ...`, `#STAT ...`,
+`#ERR ...`, `#VER ...`).
+
+Payload do **frame de medição** (20 bytes, little-endian):
 
 ```
 offset tamanho campo
-0      1      magic 0xAA
-1      1      type   0=MEASURE 1=TIMEOUT 2=ORDER 3=DROPPED
-2      1      mode   0=click  1=motion
-3      1      flags  (reservado)
+0      1      type   0=MEASURE 1=TIMEOUT 2=ORDER 3=DROPPED
+1      1      mode   0=click  1=motion
+2      1      flags  (reservado, 0)
+3      1      reservado (0)
 4      4      seq    (u32, sequencial da medição)
 8      4      t0_ts  (u32, contador PIO do T0)
 12     4      t1_ts  (u32, contador PIO do T1 ativo)
@@ -191,7 +220,7 @@ unidade  = µs se a mediana do eixo < 1 ms, senão ms   (1 unidade por bloco)
 
 | Formato | Conteúdo |
 |----------|----------|
-| `.txt` | cabeçalho (data, `#VER`, `hz=`, resolução, config, duração, descartados), seções por eixo, min/mediana/média/p95/p99/máx/desvio, histograma ASCII e as 20 piores amostras com `seq` |
+| `.txt` | cabeçalho (data, `#VER`, `hz=`, resolução, config, duração, descartados — incluindo perdidos e corrompidos), seções por eixo, min/mediana/média/p95/p99/máx/desvio, histograma ASCII e as 20 piores amostras com `seq` |
 | `.md` | os mesmos números em tabelas Markdown |
 | `.csv` | bloco por eixo: metadados em `#`, colunas `"sample","seq","latency_us|latency_ms"`, BOM UTF-8 |
 | `.json` | `schema: gamer-latency-meter/report@1`; `stats` em ns exatos + `display` formatado; `readings` só com `seq` + `latency_ns` |

@@ -80,8 +80,8 @@ bench*. This rig closes the loop:
 ┌─────────────┐   T0   ┌──────────────────┐  USB-CDC  ┌──────────┐
 │ physical/user│ ─────►│  Pico 2 (RP2350) │ ◄───────► │   web    │
 │  "translator"│        │  PIO 3×SM (FIFO) │  WebSerial│   app    │
-│  CH32V307    │ T1 ───►│  0xAA 20-byte    │ ────────► │ (this    │
-│  USB-HID 8kHz│        │  frames          │           │  repo)   │
+│  CH32V307    │ T1 ───►│  v2 packets      │ ────────► │ (this    │
+│  USB-HID 8kHz│        │  (COBS + CRC16)  │           │  repo)   │
 └─────────────┘        └──────────────────┘           └──────────┘
 ```
 
@@ -315,8 +315,11 @@ Pico 2 and it shows up as a serial port for the web app.
 
 Lines from host: `CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]`,
 `START`, `STOP`, `STAT`, `VERSION`, `RESET`. Device replies with `#`-prefixed
-text and fixed **20-byte binary frames** starting `0xAA` (measure / timeout /
-order / dropped). Spec: [`docs/protocol.md`](docs/protocol.md).
+text and **20-byte measurement frames** (measure / timeout / order / dropped),
+each one in a protocol-v2 packet (COBS + CRC16, `0x00`-terminated) so a lost
+byte costs one packet instead of the stream's alignment. The app needs Pico
+firmware **v2.0.0** or later and says so if it finds an older one.
+Spec: [`docs/protocol.md`](docs/protocol.md).
 
 Besides the holdoff, two rules keep a measurement from pairing the wrong
 edges (both default to 5&nbsp;ms, set them in the app, 0 turns them off):
