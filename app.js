@@ -15,6 +15,11 @@ let startedAt = 0;
 let stCounters = { total: 0, timeouts: 0, drops: 0 };
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let autoStatTimer = null;
+let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
+let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
+let unsaved = false;       // há amostras recebidas desde a última exportação
+let replyTimeoutMs = 1500; // espera por #ACK/#ERR de um comando
+const waiters = [];        // comandos aguardando resposta, em ordem de envio
 
 const $ = (id) => document.getElementById(id);
 const fmtUs = (ns) => (ns === undefined || ns === null) ? "—"
@@ -162,6 +167,7 @@ function handleFrame(f) {
       DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
       if (DATA[mode].length > MAX_SAMPLES) DATA[mode].splice(0, DATA[mode].length - MAX_SAMPLES);
       stCounters.total++;
+      unsaved = true;
       if (!running) { running = true; startedAt = Date.now(); }
       break;
     }
@@ -186,7 +192,92 @@ function handleText(t) {
     log.m(t);
     return;
   }
-  log.m(t);
+  (t.startsWith("#ERR") ? log.e : log.m)(t);
+  settleReply(t);
+}
+
+/* ============================ comandos com resposta ============================ */
+/* O firmware responde a cada linha, na ordem, com #ACK <cmd> ... ou #ERR ...;
+   a resposta é casada com o comando mais antigo ainda pendente. */
+function settleReply(t) {
+  const w = waiters[0];
+  if (!w) return;
+  if (t.startsWith("#ACK " + w.cmd)) { dropWaiter(w); w.resolve(t); }
+  else if (t.startsWith("#ERR")) { dropWaiter(w); w.reject(new Error(I18N.t("log.cmdErr", { cmd: w.cmd, msg: t }))); }
+}
+
+function dropWaiter(w) {
+  clearTimeout(w.timer);
+  const i = waiters.indexOf(w);
+  if (i >= 0) waiters.splice(i, 1);
+}
+
+function rejectAllWaiters(msg) {
+  while (waiters.length) { const w = waiters[0]; dropWaiter(w); w.reject(new Error(msg)); }
+}
+
+/* Envia uma linha e resolve com o texto do #ACK. Rejeita com #ERR ou sem resposta. */
+async function command(line, cmd) {
+  const reply = new Promise((resolve, reject) => {
+    const w = { cmd, resolve, reject };
+    w.timer = setTimeout(() => { dropWaiter(w); reject(new Error(I18N.t("log.noReply", { cmd }))); }, replyTimeoutMs);
+    waiters.push(w);
+  });
+  if (!writer) rejectAllWaiters(I18N.t("log.noReply", { cmd }));
+  else {
+    try { await sendLine(line); }
+    catch (e) { rejectAllWaiters(I18N.t("log.noReply", { cmd }) + " " + e); }
+  }
+  return reply;
+}
+
+/* Configuração no formato de readConfig(), a partir dos valores do firmware. */
+function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us) {
+  return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us };
+}
+
+/* "#ACK CONF up f c 200000 100000" -> configuração confirmada. */
+function parseAckConf(t) {
+  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)/.exec(t);
+  return m ? cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5])) : null;
+}
+
+const confLine = () =>
+  `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${$("cfg-timeout").value}`;
+
+async function applyConf() {
+  const cfg = parseAckConf(await command(confLine(), "CONF"));
+  if (!cfg) throw new Error(I18N.t("log.noReply", { cmd: "CONF" }));
+  deviceCfg = cfg;
+  if (running) sessionCfg = cfg;
+  return cfg;
+}
+
+function clearData() {
+  DATA.click.length = 0; DATA.motion.length = 0;
+  stCounters = { total: 0, timeouts: 0, drops: 0 };
+  devInfo.order = 0; devInfo.stray = 0;
+  unsaved = false;
+}
+
+/* START: confirma o descarte, envia CONF, espera o ACK, limpa e só então inicia.
+   A limpeza vem antes do START para nenhuma amostra nova cair no meio dela. */
+async function startMeasurement() {
+  const hasData = DATA.click.length > 0 || DATA.motion.length > 0;
+  if (unsaved && hasData && !confirm(I18N.t("confirm.discard"))) return;
+  try {
+    await applyConf();
+    clearData();
+    await command("START", "START");
+  } catch (e) {
+    log.e(e.message);
+    redraw();
+    return;
+  }
+  sessionCfg = deviceCfg;
+  startedAt = Date.now();
+  running = true;
+  redraw();
 }
 
 function parseStat(t) {
@@ -271,6 +362,7 @@ async function connect() {
 
 async function disconnect() {
   clearInterval(autoStatTimer);
+  rejectAllWaiters(I18N.t("log.disconnected"));
   if (reader) { try { await reader.releaseLock(); } catch {} reader = null; }
   if (writer) { try { await writer.releaseLock(); } catch {} writer = null; }
   if (port) { try { await port.close(); } catch {} port = null; }
@@ -492,9 +584,9 @@ function bindUI() {
     applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 
   $("btn-apply").onclick = async () => {
-    await sendLine(`CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${$("cfg-timeout").value}`);
+    try { await applyConf(); } catch (e) { log.e(e.message); }
   };
-  $("btn-start").onclick = async () => { running = true; startedAt = Date.now(); await sendLine("START"); };
+  $("btn-start").onclick = startMeasurement;
   $("btn-stop").onclick  = async () => { running = false; await sendLine("STOP"); };
   $("btn-stat").onclick  = async () => { await sendLine("STAT"); };
   $("btn-reset").onclick = async () => {
@@ -540,7 +632,7 @@ function reportContext() {
   return {
     data: DATA,
     counters: stCounters,
-    config: readConfig(),
+    config: sessionCfg || readConfig(),
     dev: devInfo,
     elapsedMs: running && startedAt ? Date.now() - startedAt : 0
   };
@@ -550,6 +642,7 @@ function exportReport(kind) {
   const out = Report.build(reportContext());
   const type = out.mime[kind];
   download(blob(out[kind], type), `${I18N.t("exp.csvName")}_${ts()}.${out.ext[kind]}`, type);
+  unsaved = false;
 }
 
 function readConfig() {

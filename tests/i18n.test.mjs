@@ -72,7 +72,7 @@ for (const key of [...dom].sort()) {
 }
 
 /* ---------- placeholders {n} preservados em todas as linguas ---------- */
-for (const key of ["rep.worst", "rep.amp", "log.timeout", "log.dropped"]) {
+for (const key of ["rep.worst", "rep.amp", "log.timeout", "log.dropped", "log.cmdErr", "log.noReply"]) {
   const want = (T.en[key].match(/\{[a-z0-9]+\}/gi) || []).sort().join(",");
   for (const lang of LANGS) {
     const got = (T[lang][key].match(/\{[a-z0-9]+\}/gi) || []).sort().join(",");

@@ -144,6 +144,9 @@ I18N_STRINGS.en = {
   "log.timeout": "#{seq} TIMEOUT (T1 did not arrive in {us} µs)",
   "log.order": "#{seq} ORDER (t1 before t0)",
   "log.dropped": "#{seq} DROPPED (T0 overwritten)",
+  "log.cmdErr": "{cmd} rejected by the device: {msg}",
+  "log.noReply": "no reply from the device to {cmd}; nothing was changed",
+  "confirm.discard": "Some samples have not been exported yet. Start a new measurement and discard them?",
 
   "note.upFall": "T0 with pull-up and edge = falling: the physical action switches off — classic contact-switch combination.",
   "note.ok": "Free combination ok.",
@@ -280,6 +283,9 @@ I18N_STRINGS.pt = {
   "log.timeout": "#{seq} TIMEOUT (T1 não veio em {us} µs)",
   "log.order": "#{seq} ORDER (t1 antes de t0)",
   "log.dropped": "#{seq} DROPPED (T0 sobrescrito)",
+  "log.cmdErr": "{cmd} recusado pelo dispositivo: {msg}",
+  "log.noReply": "o dispositivo não respondeu ao {cmd}; nada foi alterado",
+  "confirm.discard": "Há amostras que ainda não foram exportadas. Iniciar uma nova medição e descartá-las?",
 
   "note.upFall": "T0 com pull-up e borda = descida: ação física desliga — combinação clássica de chave de contato.",
   "note.ok": "Combinação livre ok.",
@@ -416,6 +422,9 @@ I18N_STRINGS.es = {
   "log.timeout": "#{seq} TIMEOUT (T1 no llegó en {us} µs)",
   "log.order": "#{seq} ORDER (t1 antes de t0)",
   "log.dropped": "#{seq} DROPPED (T0 sobrescrito)",
+  "log.cmdErr": "{cmd} rechazado por el dispositivo: {msg}",
+  "log.noReply": "el dispositivo no respondió a {cmd}; no se cambió nada",
+  "confirm.discard": "Hay muestras que aún no se exportaron. ¿Iniciar una nueva medición y descartarlas?",
 
   "note.upFall": "T0 con pull-up y borde = bajada: la acción física se apaga — combinación clásica de interruptor de contacto.",
   "note.ok": "Combinación libre correcta.",
@@ -552,6 +561,9 @@ I18N_STRINGS.fr = {
   "log.timeout": "#{seq} TIMEOUT (T1 pas arrivé en {us} µs)",
   "log.order": "#{seq} ORDER (t1 avant t0)",
   "log.dropped": "#{seq} DROPPED (T0 écrasé)",
+  "log.cmdErr": "{cmd} refusé par l'appareil : {msg}",
+  "log.noReply": "l'appareil n'a pas répondu à {cmd} ; rien n'a été modifié",
+  "confirm.discard": "Certains échantillons n'ont pas encore été exportés. Démarrer une nouvelle mesure et les supprimer ?",
 
   "note.upFall": "T0 en pull-up et front = descente : l'action physique coupe — combinaison classique d'interrupteur de contact.",
   "note.ok": "Combinaison libre correcte.",
@@ -688,6 +700,9 @@ I18N_STRINGS.de = {
   "log.timeout": "#{seq} TIMEOUT (T1 kam nicht in {us} µs)",
   "log.order": "#{seq} ORDER (t1 vor t0)",
   "log.dropped": "#{seq} DROPPED (T0 überschrieben)",
+  "log.cmdErr": "{cmd} vom Gerät abgelehnt: {msg}",
+  "log.noReply": "keine Antwort des Geräts auf {cmd}; nichts wurde geändert",
+  "confirm.discard": "Einige Messwerte wurden noch nicht exportiert. Neue Messung starten und sie verwerfen?",
 
   "note.upFall": "T0 mit Pull-up und fallender Flanke: die physische Aktion schaltet ab — klassische Taster-Kombination.",
   "note.ok": "Freie Kombination ok.",
@@ -824,6 +839,9 @@ I18N_STRINGS.it = {
   "log.timeout": "#{seq} TIMEOUT (T1 non arrivato in {us} µs)",
   "log.order": "#{seq} ORDER (t1 prima di t0)",
   "log.dropped": "#{seq} DROPPED (T0 sovrascritto)",
+  "log.cmdErr": "{cmd} rifiutato dal dispositivo: {msg}",
+  "log.noReply": "il dispositivo non ha risposto a {cmd}; nulla è stato modificato",
+  "confirm.discard": "Alcuni campioni non sono ancora stati esportati. Avviare una nuova misura e scartarli?",
 
   "note.upFall": "T0 con pull-up e fronte = discesa: l'azione fisica si spegne — combinazione classica da interruttore di contatto.",
   "note.ok": "Combinazione libera ok.",
@@ -960,6 +978,9 @@ I18N_STRINGS.zh = {
   "log.timeout": "#{seq} 超时（T1 在 {us} µs 内未到达）",
   "log.order": "#{seq} 顺序异常（t1 早于 t0）",
   "log.dropped": "#{seq} 已丢弃（T0 被覆盖）",
+  "log.cmdErr": "设备拒绝了 {cmd}：{msg}",
+  "log.noReply": "设备未响应 {cmd}；未做任何更改",
+  "confirm.discard": "有些样本尚未导出。要开始新的测量并丢弃它们吗？",
 
   "note.upFall": "T0 上拉且边沿为下降沿：物理动作断开——接触开关的经典组合。",
   "note.ok": "自由组合正常。",
@@ -1096,6 +1117,9 @@ I18N_STRINGS.ja = {
   "log.timeout": "#{seq} タイムアウト（T1 が {us} µs 以内に届きませんでした）",
   "log.order": "#{seq} 順序異常（t1 が t0 より前）",
   "log.dropped": "#{seq} ドロップ（T0 が上書きされました）",
+  "log.cmdErr": "デバイスが {cmd} を拒否しました: {msg}",
+  "log.noReply": "デバイスが {cmd} に応答しません。何も変更されていません",
+  "confirm.discard": "まだエクスポートしていないサンプルがあります。破棄して新しい測定を開始しますか？",
 
   "note.upFall": "T0 プルアップ + 立ち下がりエッジ：物理的アクションで遮断——接触スイッチの定番構成。",
   "note.ok": "自由な組み合わせです。",
@@ -1232,6 +1256,9 @@ I18N_STRINGS.ko = {
   "log.timeout": "#{seq} 타임아웃 (T1이 {us} µs 안에 도착하지 않음)",
   "log.order": "#{seq} 순서 이상 (t1이 t0보다 먼저)",
   "log.dropped": "#{seq} 드롭됨 (T0 덮어씀)",
+  "log.cmdErr": "장치가 {cmd}을(를) 거부했습니다: {msg}",
+  "log.noReply": "장치가 {cmd}에 응답하지 않았습니다. 변경된 것이 없습니다",
+  "confirm.discard": "아직 내보내지 않은 샘플이 있습니다. 버리고 새 측정을 시작할까요?",
 
   "note.upFall": "T0 풀업 + 하강 엣지: 물리적 동작이 차단됨 — 접점 스위치의 전형적인 조합.",
   "note.ok": "자유 조합 정상.",
@@ -1368,6 +1395,9 @@ I18N_STRINGS.ru = {
   "log.timeout": "#{seq} ТАЙМАУТ (T1 не пришёл за {us} µs)",
   "log.order": "#{seq} ПОРЯДОК (t1 раньше t0)",
   "log.dropped": "#{seq} ПОТЕРЯНО (T0 перезаписан)",
+  "log.cmdErr": "Устройство отклонило {cmd}: {msg}",
+  "log.noReply": "устройство не ответило на {cmd}; ничего не изменено",
+  "confirm.discard": "Часть измерений ещё не экспортирована. Начать новое измерение и удалить их?",
 
   "note.upFall": "T0 с pull-up и спадающим фронтом: физическое действие отключается — классическая комбинация контактного переключателя.",
   "note.ok": "Свободная комбинация допустима.",

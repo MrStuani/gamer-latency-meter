@@ -29,8 +29,10 @@ const el = (id) => ({
     toggle(c, f) { f ? this._s.add(c) : this._s.delete(c); },
     contains(c) { return this._s.has(c); }
   },
-  addEventListener() {}, appendChild(c) { this.children.push(c); }, prepend(c) { this.children.unshift(c); },
-  removeChild() {}, remove() {}, click() {}, getContext: () => ctx2d, setAttribute() {},
+  addEventListener() {}, appendChild(c) { this.children.push(c); },
+  prepend(c) { c.parent = this; this.children.unshift(c); },
+  removeChild() {}, click() {}, getContext: () => ctx2d, setAttribute() {},
+  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
   get firstChild() { return this.children[0]; },
   get lastChild() { return this.children[this.children.length - 1]; }
 });
@@ -214,6 +216,78 @@ ok("tiles vazios viram em dash",
 
 /* ---------- contexto de export sem dados nao quebra ---------- */
 throws("Report.build sem dados", () => get("Report.build")(get("reportContext")()));
+
+/* ====================== comandos com resposta do dispositivo ====================== */
+/* writer falso: guarda as linhas enviadas. As respostas do firmware entram pelo
+   pump, como entrariam pela serial. */
+const sent = [];
+sandbox.__sentPush = (b) => sent.push(new TextDecoder().decode(b).trim());
+get("writer = { write: async (b) => __sentPush(b) }; port = {}; replyTimeoutMs = 50;");
+const tick = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const feed = (s) => get("pump")(Buffer.from(s + "\n", "utf8"));
+const logs = () => cache.get("event-log").children.map((li) => ({ cls: li.className, text: String(li.textContent) }));
+const confirms = [];
+let confirmAnswer = true;
+sandbox.confirm = (m) => { confirms.push(m); return confirmAnswer; };
+const click = (id) => cache.get(id).onclick();
+
+/* ---------- START com dados nao exportados pergunta antes de descartar ---------- */
+for (let i = 0; i < 3; i++) get("pump")(frame(0, 0, i + 1, 500000));
+confirmAnswer = false;
+await click("btn-start");
+ok("START com dados nao exportados pede confirmacao", confirms.length === 1, confirms);
+ok("confirm recusado nao envia nada", sent.length === 0, sent);
+ok("confirm recusado preserva os dados", get("DATA.click.length") === 3);
+
+/* ---------- START envia CONF, espera o ACK, depois START ---------- */
+confirmAnswer = true;
+VALUES["cfg-holdoff"] = "150";
+let p = click("btn-start");
+await tick();
+ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000", sent);
+ok("START espera o ACK do CONF", sent.length === 1, sent);
+feed("#ACK CONF up f c 150000 100000");
+await tick();
+ok("START so depois do ACK CONF", sent[1] === "START", sent);
+ok("START limpa a medicao anterior", get("DATA.click.length") === 0 && get("stCounters").total === 0);
+feed("#ACK START");
+await p;
+ok("START inicia apos o ACK", get("running") === true);
+
+/* o relatorio registra a configuracao confirmada, nao a da tela */
+VALUES["cfg-holdoff"] = "999"; VALUES["cfg-t0pull"] = "down";
+const rcfg = get("reportContext()").config;
+ok("relatorio usa a config confirmada", rcfg.holdoff_us === 150000 && rcfg.holdoff_ms === 150 && rcfg.t0pull === "up", rcfg);
+VALUES["cfg-holdoff"] = "200"; VALUES["cfg-t0pull"] = "up";
+
+p = click("btn-stop"); feed("#ACK STOP"); await p;
+
+/* ---------- #ERR no CONF: aparece e nao inicia ---------- */
+sent.length = 0;
+p = click("btn-start");
+await tick();
+feed("#ERR CONF faixa");
+await p;
+ok("#ERR nao envia START", !sent.includes("START"), sent);
+ok("#ERR nao inicia", get("running") === false);
+ok("#ERR aparece como erro no log", logs().some((l) => l.cls === "e" && l.text.includes("#ERR CONF faixa")), logs().slice(0, 3));
+
+/* ---------- sem resposta: aparece e nao inicia ---------- */
+sent.length = 0;
+await click("btn-start");
+ok("sem resposta nao envia START", sent.length === 1 && sent[0].startsWith("CONF"), sent);
+ok("sem resposta nao inicia", get("running") === false);
+ok("sem resposta aparece como erro no log", logs()[0].cls === "e" && logs()[0].text.includes("CONF"), logs()[0]);
+
+/* ---------- Aplicar tambem espera o ACK e guarda a config do dispositivo ---------- */
+sent.length = 0;
+p = click("btn-apply");
+await tick();
+feed("#ACK CONF f r m 3000 200000");
+await p;
+const dcfg = get("deviceCfg");
+ok("Aplicar guarda o eco do ACK", dcfg.t0pull === "f" && dcfg.edge === "r" && dcfg.mode === "m" &&
+   dcfg.holdoff_us === 3000 && dcfg.timeout_us === 200000, dcfg);
 
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
