@@ -12,6 +12,7 @@ let writer = null;
 let rxBuf = new Uint8Array(0);
 let running = false;
 let startedAt = 0;
+let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 let stCounters = { total: 0, timeouts: 0, drops: 0 };
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let autoStatTimer = null;
@@ -55,6 +56,14 @@ function logLine(cls, text) {
 const log = { m: (t) => logLine("m", t), t: (t) => logLine("t", t), e: (t) => logLine("e", t) };
 
 /* ============================ estatísticas ============================ */
+/* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
+const elapsedNow = () => (running && startedAt ? Date.now() - startedAt : elapsedFinal);
+
+function stopClock() {
+  if (running && startedAt) elapsedFinal = Date.now() - startedAt;
+  running = false;
+}
+
 function fmtClock(ms) {
   const s = ms / 1000;
   return s < 90 ? Report.num(s, 1) + " " + I18N.t("unit.s") : Report.num(s / 60, 1) + " " + I18N.t("unit.min");
@@ -69,7 +78,8 @@ function refreshStats() {
   for (const p of ["p50", "p95", "p99"]) $("st-" + p).textContent = st ? fmtUs(st[p]) : "—";
   $("st-std").textContent   = st ? fmtUs(st.std) : "—";
   $("st-count").textContent = st ? st.n : 0;
-  $("st-elapsed").textContent = running && startedAt ? fmtClock(Date.now() - startedAt) : "0 s";
+  const el = elapsedNow();
+  $("st-elapsed").textContent = el ? fmtClock(el) : "0 s";
   $("st-seq").textContent   = stCounters.total;
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
 }
@@ -276,6 +286,7 @@ async function startMeasurement() {
   }
   sessionCfg = deviceCfg;
   startedAt = Date.now();
+  elapsedFinal = 0;
   running = true;
   redraw();
 }
@@ -366,8 +377,8 @@ async function disconnect() {
   if (reader) { try { await reader.releaseLock(); } catch {} reader = null; }
   if (writer) { try { await writer.releaseLock(); } catch {} writer = null; }
   if (port) { try { await port.close(); } catch {} port = null; }
+  stopClock();
   setUi(false);
-  running = false;
   log.m(I18N.t("log.disconnected"));
 }
 
@@ -587,7 +598,7 @@ function bindUI() {
     try { await applyConf(); } catch (e) { log.e(e.message); }
   };
   $("btn-start").onclick = startMeasurement;
-  $("btn-stop").onclick  = async () => { running = false; await sendLine("STOP"); };
+  $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
   $("btn-stat").onclick  = async () => { await sendLine("STAT"); };
   $("btn-reset").onclick = async () => {
     $("cfg-holdoff").value = 200;
@@ -634,7 +645,7 @@ function reportContext() {
     counters: stCounters,
     config: sessionCfg || readConfig(),
     dev: devInfo,
-    elapsedMs: running && startedAt ? Date.now() - startedAt : 0
+    elapsedMs: elapsedNow()
   };
 }
 

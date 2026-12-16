@@ -289,5 +289,24 @@ const dcfg = get("deviceCfg");
 ok("Aplicar guarda o eco do ACK", dcfg.t0pull === "f" && dcfg.edge === "r" && dcfg.mode === "m" &&
    dcfg.holdoff_us === 3000 && dcfg.timeout_us === 200000, dcfg);
 
+/* ---------- a duracao final fica guardada depois do STOP ---------- */
+const startOk = async () => {
+  const q = click("btn-start");
+  await tick(); feed("#ACK CONF up f c 200000 100000");
+  await tick(); feed("#ACK START");
+  await q;
+};
+await startOk();
+get("startedAt -= 5000");
+p = click("btn-stop"); feed("#ACK STOP"); await p;
+ok("STOP para a medicao", get("running") === false);
+get("refreshStats")();
+ok("tile de duracao apos STOP", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));
+ok("contexto de export guarda a duracao", get("reportContext()").elapsedMs >= 5000, get("reportContext()").elapsedMs);
+const after = get("Report.build")(get("reportContext()"));
+ok("duracao nos 4 formatos", ["txt", "md", "csv"].every((k) => after[k].includes("5,0 s")) &&
+   JSON.parse(after.json).elapsed_ms >= 5000,
+   [after.txt.match(/Dura.*/)?.[0], JSON.parse(after.json).elapsed_ms]);
+
 console.log((fail ? "FALHOU " : "ok ") + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
