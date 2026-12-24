@@ -319,13 +319,23 @@
             <option value="motion" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
           </select>
         </label>
+        <label><span data-i18n="cmp.floor">Floor (µs, from an A vs A comparison)</span>
+          <input id="cmp-floor" type="number" min="0" step="0.1" value="0" />
+        </label>
       </div>
+      <div class="row">
+        <label class="check"><input id="cmp-group" type="checkbox" checked /> <span data-i18n="cmp.group">Join sessions of the same mouse (Mouse field)</span></label>
+        <button id="btn-floor" data-i18n="cmp.useFloor">Use |B − A| as floor</button>
+      </div>
+      <p class="note" data-i18n="cmp.floorHint">Measure the same mouse twice (re-plug it in between), compare the two and use the difference as the floor: smaller differences count as a tie.</p>
       <div class="table-wrap">
         <table class="sess-table cmp-table">
           <thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead>
           <tbody id="cmp-rows"></tbody>
         </table>
       </div>
+      <p id="cmp-verdict" class="note"></p>
+      <p id="cmp-warn" class="warn hidden" role="alert"></p>
     </section>
 
     <!-- ===================== gráfico ===================== -->
@@ -377,6 +387,7 @@
 
   <script src="i18n.js"></script>
   <script src="report.js"></script>
+  <script src="compare.js"></script>
   <script src="session.js"></script>
   <script src="serial.js"></script>
   <script src="parser.js"></script>

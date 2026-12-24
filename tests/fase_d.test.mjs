@@ -114,4 +114,59 @@ const { ok, done } = checker();
   A.dispose();
 }
 
+/* ---------- D1: comparação com intervalo de confiança ---------- */
+{
+  const A = createApp();
+  /* 3 sessões do mouse X (~1 ms) e 2 do Y (~1,3 ms), guardadas */
+  A.get(`(() => {
+    const mk = (id, mouse, base) => ({ id, name: "", meta: { ...emptyMeta(), mouse }, cfg: null, startedAt: 0, elapsedMs: 0,
+      data: { click: Array.from({ length: 200 }, (_, i) => ({ seq: i + 1, lat: base + ((i * 7919) % 1000) * 100 })), motion: [] },
+      counters: {}, dev: {} });
+    sessions.push(mk(101, "X", 1e6), mk(102, "X", 1.01e6), mk(103, "X", 0.99e6), mk(104, "Y", 1.3e6), mk(105, "Y", 1.31e6),
+                  mk(106, "", 1e6));
+  })()`);
+  const ids = (a) => Array.from(a).join();
+  ok("D1 grupo = sessões do mesmo mouse", ids(A.get("sessionGroup")(101, 104, "click")) === "101,102,103");
+  ok("D1 grupo do outro lado", ids(A.get("sessionGroup")(104, 101, "click")) === "104,105");
+  ok("D1 mesmo mouse dos dois lados (A contra A): não junta", ids(A.get("sessionGroup")(101, 102, "click")) === "101");
+  ok("D1 sem mouse: só a sessão", ids(A.get("sessionGroup")(106, 104, "click")) === "106");
+  A.get("currentSession.meta.mouse = 'Y'");
+  ok("D1 sessão sem amostras fica de fora", ids(A.get("sessionGroup")(104, 101, "click")) === "104,105");
+
+  const g = A.get("compareVerdict")(101, 104, "click", { group: true, floorNs: 0 });
+  ok("D1 agrupado: 3 x 2 sessões, A mais rápido", g.sessionsA === 3 && g.sessionsB === 2 && g.verdict === "a" &&
+     !g.single, g);
+  const s = A.get("compareVerdict")(101, 104, "click", { group: false, floorNs: 0 });
+  ok("D1 sem agrupar: uma sessão de cada lado", s.single === true && s.verdict === "a", s);
+  ok("D1 piso grande vira empate", A.get("compareVerdict")(101, 104, "click", { group: false, floorNs: 1e9 }).verdict === "tie");
+  ok("D1 tabela de métricas junta o grupo",
+     A.get("compareSessions")([101, 102, 103], [104, 105], "click").find((r) => r.key === "n").a === 600);
+
+  A.setValue("cmp-a", "101"); A.setValue("cmp-b", "104");
+  A.get("document.getElementById('cmp-group').checked = true");
+  A.get("renderSessions()");
+  const T = A.get("I18N.t");
+  let v = String(A.cache.get("cmp-verdict").textContent);
+  ok("D1 veredito na tela", v.includes(T("cmp.aFaster")) && v.includes(T("cmp.groups", { a: 3, b: 2 })), v);
+  ok("D1 com 2–9 sessões avisa que o intervalo é estreito", String(A.cache.get("cmp-warn").textContent) === T("cmp.few") &&
+     !A.cache.get("cmp-warn").classList.contains("hidden"));
+  A.get("document.getElementById('cmp-group').checked = false");
+  A.get("renderSessions()");
+  ok("D1 uma sessão de cada lado: aviso de montagem", String(A.cache.get("cmp-warn").textContent) === T("cmp.single"));
+
+  /* piso: usar a diferença atual (A contra A) */
+  const d = A.get("compareVerdict")(101, 104, "click", { group: false, floorNs: 0 }).diff;
+  A.get("useFloor()");
+  ok("D1 usar |B − A| como piso (µs)", Number(A.cache.get("cmp-floor").value) === Math.round(Math.abs(d) / 100) / 10,
+     [A.cache.get("cmp-floor").value, d]);
+  A.setValue("cmp-floor", String(Math.abs(d) / 1000 + 1));
+  A.get("renderSessions()");
+  v = String(A.cache.get("cmp-verdict").textContent);
+  ok("D1 abaixo do piso: empate", v.includes(T("cmp.tieFloor", { f: A.get("fmtUs")((Math.abs(d) / 1000 + 1) * 1000) })), v);
+  ok("D1 controles na página", ["cmp-group", "cmp-floor", "btn-floor", "cmp-verdict", "cmp-warn"]
+     .every((id) => new RegExp(`id="${id}"`).test(src("index.html"))));
+  ok("D1 compare.js carregado pela página", /<script src="compare.js"><\/script>/.test(src("index.html")));
+  A.dispose();
+}
+
 done();

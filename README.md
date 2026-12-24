@@ -101,6 +101,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 ├── session.js / serial.js / parser.js          → app: measurement state, serial port + commands, stream parser
 ├── charts.js / app.js                          → app: charts, UI + init (classic scripts, no ES modules)
 ├── report.js                                  → report generator (txt / md / csv / json)
+├── compare.js                                 → A vs B: 95% interval of the median difference (bootstrap)
 ├── tests/                                     → node tests (+ gcc for the C modules)
 ├── .github/workflows/ci.yml                   → CI: tests + RP2350 build
 ├── firmware-ch32v307/                          → USB-HID 8kHz host → GPIO "translator"
@@ -119,6 +120,7 @@ in [`docs/protocol.md`](docs/protocol.md).
 - **Multilingual UI (10 languages):** English · Português (BR) · Español · Français · Deutsch · Italiano · 中文 · 日本語 · 한국어 · Русский — auto-detected from your browser or the header selector.
 - Live scatter + histogram, real-time stats (avg / min-max / **median · p95 · p99** / std / timeouts / drops).
 - **Sessions:** every START keeps the previous measurement (samples, counters, confirmed config) in memory, up to 20. Name them (e.g. *Mouse A*, *Mouse B*) and compare two side by side — min / median / mean / p95 / p99 / max / std and the B − A difference. They live only while the page is open, so export what you want to keep; the report carries the session name.
+- **Is the difference real?** Under the comparison the app gives the median B − A with a 95% interval (bootstrap, fixed seed: the same data always gives the same answer) and a verdict: *A is faster*, *B is faster* or *tie* when the interval includes zero. Re-plugging the board or the mouse shifts every result a little, so one session per mouse cannot tell a real difference from a setup shift: measure each mouse in several sessions (re-plug in between), fill in the **Mouse** field and tick *join sessions of the same mouse*. The bootstrap then draws whole sessions first and clicks inside them. With fewer than 10 sessions a side the interval is a little too narrow (~90% instead of 95% with 5). For a **floor**, measure the same mouse twice, compare the two and press *use |B − A| as floor*: smaller differences count as a tie.
 - **Human-readable reports** in `.txt`, `.md`, `.csv` and `.json` — see below.
 
 > ⚠️ WebSerial requires **Chrome or Edge (desktop)** and a secure context

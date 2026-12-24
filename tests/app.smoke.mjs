@@ -86,7 +86,7 @@ const throws = (name, fn) => {
 /* ---------- app carregou e traduziu ---------- */
 ok("i18n aplicou pt-BR", get("document.documentElement.lang") === "pt", get("document.documentElement.lang"));
 ok("index.html carrega i18n, report e app", SCRIPTS[0] === "i18n.js" && SCRIPTS[1] === "report.js" &&
-   SCRIPTS[SCRIPTS.length - 1] === "app.js" && SCRIPTS.length === 7, SCRIPTS);
+   SCRIPTS[SCRIPTS.length - 1] === "app.js" && SCRIPTS.length === 8 && SCRIPTS.includes("compare.js"), SCRIPTS);
 
 /* ---------- todo id que o app pede existe no index.html ---------- */
 const htmlIds = new Set([...src("index.html").matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));

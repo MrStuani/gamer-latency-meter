@@ -122,16 +122,55 @@ function renameSession(id, name) {
   else { const s = sessions.find((x) => x.id === id); if (s) s.name = clean; }
 }
 
-/* Comparação de um eixo entre duas sessões: as métricas do relatório, em ns
-   (n em amostras), e a diferença B − A. null quando falta amostra. */
+/* Amostras de um eixo de uma sessão ou de um grupo (lista de ids). Uma sessão
+   devolve o próprio array (estatística em cache); um grupo, as amostras juntas. */
+function axisSamples(ids, axis) {
+  const list = (Array.isArray(ids) ? ids : [ids]).map(findSession).filter(Boolean);
+  if (list.length === 1) return list[0].data[axis];
+  return [].concat(...list.map((s) => s.data[axis]));
+}
+
+/* Comparação de um eixo entre duas sessões (ou dois grupos de sessões): as
+   métricas do relatório, em ns (n em amostras), e a diferença B − A. null
+   quando falta amostra. */
 const COMPARE_KEYS = ["n", "min", "p50", "mean", "p95", "p99", "max", "std"];
 function compareSessions(aId, bId, axis) {
-  const a = findSession(aId), b = findSession(bId);
-  const sa = a ? statsCached(a.data[axis]) : null, sb = b ? statsCached(b.data[axis]) : null;
+  const sa = statsCached(axisSamples(aId, axis)), sb = statsCached(axisSamples(bId, axis));
   return COMPARE_KEYS.map((key) => {
     const va = sa ? sa[key] : null, vb = sb ? sb[key] : null;
     return { key, a: va, b: vb, delta: va === null || vb === null ? null : vb - va };
   });
+}
+
+/* D1: as sessões de um lado da comparação. Com o campo Mouse preenchido, todas
+   as que têm o mesmo mouse e amostras no eixo; sem ele, ou quando o outro lado
+   é o mesmo mouse (A contra A, para medir o piso), só a escolhida. */
+function sessionGroup(id, otherId, axis) {
+  const me = findSession(id), other = findSession(otherId);
+  const mouse = me && me.meta ? me.meta.mouse : "";
+  if (!mouse || (other && other.meta && other.meta.mouse === mouse)) return [id];
+  return sessionList().filter((s) => s.id === id ||
+    (s.meta && s.meta.mouse === mouse && s.data[axis].length)).map((s) => s.id);
+}
+
+/* D1: B − A das medianas com intervalo de 95% (compare.js). opts: group (juntar
+   sessões do mesmo mouse), floorNs (piso de uma comparação A contra A). */
+function compareVerdict(aId, bId, axis, opts = {}) {
+  const ga = opts.group ? sessionGroup(aId, bId, axis) : [aId];
+  const gb = opts.group ? sessionGroup(bId, aId, axis) : [bId];
+  const side = (g) => g.map(findSession).filter(Boolean).map((s) => sortedLat(s.data[axis]));
+  const r = Compare.diffOfMedians(side(ga), side(gb), { floor: opts.floorNs || 0, sorted: true });
+  return r && { ...r, idsA: ga, idsB: gb };
+}
+
+/* Latências ordenadas de um array de amostras, com cache como statsCached. */
+const sortedCache = new WeakMap();
+function sortedLat(arr) {
+  const n = arr.length, c = sortedCache.get(arr);
+  if (c && c.n === n && c.first === arr[0] && c.last === arr[n - 1]) return c.s;
+  const s = Float64Array.from(arr, (x) => x.lat).sort();
+  sortedCache.set(arr, { n, first: arr[0], last: arr[n - 1], s });
+  return s;
 }
 
 /* ============================ estatísticas ============================ */

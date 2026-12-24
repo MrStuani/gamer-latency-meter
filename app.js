@@ -224,9 +224,47 @@ function renderSessions() {
   const fmt = (key, v) => (v === null ? "\u2014" : key === "n" ? String(v) : fmtUs(v));
   const fmtDelta = (key, d) => (d === null ? "\u2014" : (d > 0 ? "+" : d < 0 ? "\u2212" : "") +
     (key === "n" ? String(Math.abs(d)) : fmtUs(Math.abs(d))));
-  $("cmp-rows").innerHTML = compareSessions(Number(a.value), Number(b.value), axis).map((r) =>
+  const group = Boolean($("cmp-group").checked), floorNs = floorUs() * 1000;
+  const v = compareVerdict(Number(a.value), Number(b.value), axis, { group, floorNs });
+  const ga = v ? v.idsA : Number(a.value), gb = v ? v.idsB : Number(b.value);
+  $("cmp-rows").innerHTML = compareSessions(ga, gb, axis).map((r) =>
     `<tr><th>${esc(I18N.t(COMPARE_LABEL[r.key]))}</th><td>${esc(fmt(r.key, r.a))}</td>` +
     `<td>${esc(fmt(r.key, r.b))}</td><td>${esc(fmtDelta(r.key, r.delta))}</td></tr>`).join("");
+  showVerdict(v, floorNs);
+}
+
+/* D1: veredito da comparação e o aviso que muda a leitura dele. */
+const signedUs = (ns) => (ns > 0 ? "+" : ns < 0 ? "\u2212" : "") + fmtUs(Math.abs(ns));
+let lastVerdict = null;
+function showVerdict(v, floorNs) {
+  lastVerdict = v;
+  const warn = $("cmp-warn");
+  if (!v) {
+    $("cmp-verdict").textContent = "";
+    warn.textContent = ""; warn.classList.add("hidden");
+    return;
+  }
+  const word = v.verdict === "a" ? I18N.t("cmp.aFaster") : v.verdict === "b" ? I18N.t("cmp.bFaster")
+    : v.byFloor ? I18N.t("cmp.tieFloor", { f: fmtUs(floorNs) }) : I18N.t("cmp.tie");
+  $("cmp-verdict").textContent =
+    I18N.t("cmp.verdict", { d: signedUs(v.diff), lo: signedUs(v.lo), hi: signedUs(v.hi), v: word }) +
+    " \u00b7 " + I18N.t("cmp.groups", { a: v.sessionsA, b: v.sessionsB });
+  const msg = v.single ? I18N.t("cmp.single") : Math.min(v.sessionsA, v.sessionsB) < 10 ? I18N.t("cmp.few") : "";
+  warn.textContent = msg;
+  warn.classList.toggle("hidden", !msg);
+}
+
+/* Piso em µs (campo cmp-floor); inválido ou negativo = 0. */
+function floorUs() {
+  const v = Number($("cmp-floor").value);
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/* "Usar |B − A| como piso": a diferença da comparação na tela, em µs (0,1). */
+function useFloor() {
+  if (!lastVerdict) return;
+  $("cmp-floor").value = String(Math.round(Math.abs(lastVerdict.diff) / 100) / 10);
+  renderSessions();
 }
 
 /* "O que foi medido" (D3): os campos da sessão escolhida em #meta-sess (a atual
@@ -261,7 +299,9 @@ function bindSessions() {
     renameSession(id, e.target.value);
     renderSessions();
   });
-  ["cmp-a", "cmp-b", "cmp-axis", "meta-sess"].forEach((id) => $(id).addEventListener("change", renderSessions));
+  ["cmp-a", "cmp-b", "cmp-axis", "meta-sess", "cmp-group", "cmp-floor"]
+    .forEach((id) => $(id).addEventListener("change", renderSessions));
+  $("btn-floor").onclick = useFloor;
   for (const k of Report.META_KEYS) {
     $("meta-" + k).addEventListener("change", (e) => {
       setSessionMeta(Number($("meta-sess").value), k, e.target.value);
