@@ -702,6 +702,11 @@ RETRY:
        transfers) has finished, so the 8 kHz ISR starts polling the IN
        endpoint from a clean state on both first boot and re-enumeration. */
     g_click_reset_req = 1;   /* buttons held now count only after a release */
+    /* How long the poll ISR may wait for an IN, by bus speed (C2). Set before
+       the interface goes live, so the first poll already uses it. */
+    USBHSH_IsrWaitUs = (Dev.bSpeed == USB_HIGH_SPEED) ? DEF_ISR_WAIT_US_HS
+                     : (Dev.bSpeed == USB_FULL_SPEED) ? DEF_ISR_WAIT_US_FS
+                     : DEF_ISR_WAIT_US_LS;
     Ctl.InterfaceNum = 1;
 
     Dev.bStatus = ROOT_DEV_SUCCESS;
@@ -828,8 +833,7 @@ static void Poll_Sync(void)
        fallback when there is no SOF to measure. */
     uint8_t hs = ok ? (kind == SOF_KIND_MICROFRAME)
                     : (USBHSH_CheckRootHubPortSpeed() == USB_HIGH_SPEED);
-    uint16_t period = POLL_LIKE_PC
-                      ? poll_period_ticks(hs, Ctl.Interface[0].InEndpInterval[0]) : 1;
+    uint16_t period = poll_period_mode(POLL_LIKE_PC, hs, Ctl.Interface[0].InEndpInterval[0]);
 
     if (ok && Sof_Wait())
     {

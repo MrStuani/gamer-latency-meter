@@ -24,6 +24,14 @@ int main(void) {
     EQ("HS 0 invalido", poll_period_ticks(1, 0), 1);
     EQ("FS 0 invalido", poll_period_ticks(0, 0), 8);
 
+    /* C2: no modo 8k (POLL=8k) FS/LS continuam a 1 ms: a espera de um IN
+       Low Speed (~116 us) nao cabe em 125 us. HS segue a 8 kHz. */
+    EQ("8k HS = 125 us", poll_period_mode(0, 1, 4), 1);
+    EQ("8k FS = 1 ms",   poll_period_mode(0, 0, 1), 8);
+    EQ("8k LS 10 = 1 ms", poll_period_mode(0, 0, 10), 8);
+    EQ("como PC HS 4",   poll_period_mode(1, 1, 4), 8);
+    EQ("como PC FS 8",   poll_period_mode(1, 0, 8), 64);
+
     EQ("SOF 125", poll_sof_kind(125), SOF_KIND_MICROFRAME);
     EQ("SOF 124", poll_sof_kind(124), SOF_KIND_MICROFRAME);
     EQ("SOF 1000", poll_sof_kind(1000), SOF_KIND_FRAME);

@@ -21,6 +21,12 @@ uint16_t poll_period_ticks(uint8_t high_speed, uint8_t binterval)
     return (uint16_t)(ms * 8u);
 }
 
+uint16_t poll_period_mode(uint8_t like_pc, uint8_t high_speed, uint8_t binterval)
+{
+    if (like_pc) return poll_period_ticks(high_speed, binterval);
+    return high_speed ? 1u : 8u;
+}
+
 uint16_t poll_cnt_at_sof(void)
 {
     return (uint16_t)(POLL_TICK_US - POLL_SOF_OFFSET_US);

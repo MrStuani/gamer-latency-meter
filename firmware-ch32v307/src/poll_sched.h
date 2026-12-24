@@ -21,6 +21,11 @@ uint8_t  poll_sof_kind(uint32_t us);
      full/low speed  bInterval ms, rounded down to a power of two (max 128 ms) */
 uint16_t poll_period_ticks(uint8_t high_speed, uint8_t binterval);
 
+/* The period the firmware uses. like_pc = 0 (make POLL=8k): high speed every
+   125 us; full/low speed still every 1 ms, since the ISR may wait up to 200 us
+   for a low-speed IN and would eat the next 125 us tick. */
+uint16_t poll_period_mode(uint8_t like_pc, uint8_t high_speed, uint8_t binterval);
+
 /* TIM3 count to load at the instant of a SOF, so the next update (= poll)
    comes POLL_SOF_OFFSET_US later. */
 uint16_t poll_cnt_at_sof(void);
