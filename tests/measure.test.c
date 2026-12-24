@@ -200,11 +200,41 @@ static void test_quiet(void) {
     CHECK("silencio 0 desliga a regra", P.pend, "pend=%d", P.pend);
 }
 
+/* O contador do PIO da a volta em 2^32 contagens (57,27 s a 150 MHz). Um clique
+   que caia uma volta depois do anterior nao pode ser tomado por repique. */
+static void test_volta_do_contador(void) {
+    for (uint32_t ms = 56900; ms <= 57900; ms += 20) {
+        setup("up f c 200000 100000");
+        uint32_t now = 1000000;
+        pair_poll(&P, now, false); pair_poll(&P, now + 10000, false); now += 10000;
+        pair_t0(&P, 5000, now); pair_t1(&P, 5000 + US(300));
+        for (uint32_t e = 100; e < ms; e += 100) pair_poll(&P, now + e * 1000, false);
+        uint32_t t = 5000u + ms * 75000u;                    /* da a volta */
+        pair_t0(&P, t, now + ms * 1000); pair_t1(&P, t + US(300));
+        CHECK("clique uma volta depois e medido", nf == 2 && F[1].type == FT_SAMPLE,
+              "%u ms: frames=%d stray=%u", ms, nf, P.stray);
+    }
+    /* T1 de uma volta atras nao vira ORDER */
+    setup("up f m 200000 100000");
+    pair_poll(&P, 1000, false); pair_poll(&P, 11000, false);
+    pair_t1(&P, 100);
+    for (uint32_t s = 1; s <= 57; s++) pair_poll(&P, s * 1000000, false);
+    pair_t0(&P, 100 + US(1000), 57267000); pair_t1(&P, 100 + US(1300));
+    CHECK("T1 antigo nao vira ORDER", nf == 1 && F[0].type == FT_SAMPLE, "frames=%d order=%u", nf, P.order);
+    /* o holdoff e o silencio normais continuam valendo */
+    setup("up f c 200000 100000 0 5000");
+    pair_poll(&P, 1000, false);
+    pair_t0(&P, 0, 1000); pair_t1(&P, US(300)); pair_poll(&P, 101000, false);
+    pair_t0(&P, US(100000), 101000);
+    CHECK("holdoff continua valendo", nf == 1 && !P.pend, "frames=%d", nf);
+}
+
 int main(void) {
     test_conf();
     test_pairing();
     test_rest();
     test_quiet();
+    test_volta_do_contador();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);
     return fail ? 1 : 0;
 }

@@ -36,6 +36,9 @@ jobs:
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
+      - name: Cadência de polling do CH32 (gcc do runner)
+        run: node tests/poll_sched.test.mjs
+
       - name: Pareamento e CONF do RP2350 (gcc do runner)
         run: node tests/measure.test.mjs
 

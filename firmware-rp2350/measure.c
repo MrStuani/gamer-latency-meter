@@ -70,7 +70,7 @@ void pair_t0(pair_t *p, uint32_t t, uint32_t now_us) {
         if (!p->rest_token) { p->bounce++; return; }                    /* nao voltou ao repouso */
         p->rest_token = false;
     }
-    p->last_t0 = t; p->have_last = true;
+    p->last_t0 = t; p->have_last = true; p->last_t0_us = now_us;
     /* Silencio: um T1 do eixo ha menos de quiet_us. Em movimento continuo o T1
        que viria depois seria de um movimento anterior. O T0 nao fica pendente
        e sai como ORDER: um T1 veio antes dele. */
@@ -82,7 +82,7 @@ void pair_t0(pair_t *p, uint32_t t, uint32_t now_us) {
 }
 
 void pair_t1(pair_t *p, uint32_t t) {
-    p->last_t1 = t; p->have_t1 = true;
+    p->last_t1 = t; p->have_t1 = true; p->last_t1_us = p->now_us;
     if (!p->pend) { p->stray++; return; }
     uint32_t dt = t - p->pend_t0;
     p->pend = false;
@@ -95,7 +95,13 @@ void pair_t1(pair_t *p, uint32_t t) {
     p->ok++;
 }
 
+/* O contador do PIO da a volta a cada ~57 s (150 MHz). Sem esquecer as bordas
+   velhas, um T0 que caisse uma volta inteira depois do anterior pareceria estar
+   dentro do holdoff (ou do silencio) e sumiria. */
 void pair_poll(pair_t *p, uint32_t now_us, bool t0_active) {
+    p->now_us = now_us;
+    if (p->have_last && (uint32_t)(now_us - p->last_t0_us) > PAIR_FORGET_US) p->have_last = false;
+    if (p->have_t1   && (uint32_t)(now_us - p->last_t1_us) > PAIR_FORGET_US) p->have_t1 = false;
     if (p->rest_us) {
         if (t0_active)          p->rest_valid = false;
         else if (!p->rest_valid) { p->rest_valid = true; p->rest_start = now_us; }

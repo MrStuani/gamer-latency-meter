@@ -16,6 +16,10 @@ SIZE    = "$(BIN)$(PREFIX)size"
 
 TARGET  = ch32v307-usbhid-latency
 DEFS    = -DCH32V30x_D8C -DCDC_PRINT
+# make POLL=8k  polls every device at 8 kHz instead of following bInterval
+ifeq ($(POLL),8k)
+  DEFS += -DPOLL_LIKE_PC=0
+endif
 MCU     = -march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore
 OPT     = -O2 -g
 
@@ -59,6 +63,7 @@ SRC_USB = \
 	USB_Host/ch32v30x_usbhs_host.c \
 	USB_Host/usb_host_hid.c \
 	src/hid_report_parser.c \
+	src/poll_sched.c \
 	USB_Device/ch32v30x_usbfs_device.c \
 	USB_Device/usb_desc.c
 

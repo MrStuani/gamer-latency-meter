@@ -1,7 +1,8 @@
 /*
  * CH32V307 — USB HID 8kHz → GPIO: Bare-Metal Latency Measurement
  *
- * Single HID device (mouse or keyboard) on USBHS port, polling at 8kHz (125us/microframe).
+ * Single HID device (mouse or keyboard) on USBHS port. The poll is locked to the
+ * USB SOF and runs at the rate the device asks for (bInterval), like a PC.
  * GPIO outputs:
  *   PA0 — click level (HIGH = pressed)
  *   PA1 — motion pulse (TIM2 CH2 one-shot, rises ~1us after the ISR, 10us wide, 100% hardware)
@@ -13,6 +14,7 @@
 
 #include "usb_host_config.h"
 #include "hid_report_parser.h"
+#include "poll_sched.h"
 #include "ch32v30x_usbfs_device.h"
 
 /******************************************************************************/
@@ -30,6 +32,12 @@
 #define PIN_LED_CLICK   GPIO_Pin_5
 #define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
 #define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
+
+/* 1 = poll at the endpoint's bInterval, like a PC (default).
+   0 = poll every device at 8 kHz, as this firmware did before. */
+#ifndef POLL_LIKE_PC
+#define POLL_LIKE_PC 1
+#endif
 
 /* Boot-keyboard report is 8 bytes (modifier, reserved, 6 keycodes); it sizes
    s_hid_buf and bounds the key scan loop. */
@@ -95,6 +103,11 @@ volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
    Written only inside the failure branch of the ISR, so the 8 kHz success path
    gains no instruction at all. The 10 ms loop consumes and clears it. */
 volatile uint8_t g_usb_err = 0;
+
+/* Which ticks poll, and the TIM3 tick count (8 kHz) used as a clock. */
+static poll_sched_t      g_sched  = { 1, 0 };
+static volatile uint32_t g_ticks  = 0;
+static uint8_t           g_locked = 0;   /* poll phase locked to the SOF */
 
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
 
@@ -195,6 +208,13 @@ void TIM3_IRQHandler(void)
 {
     if (TIM_GetITStatus(TIM3, TIM_IT_Update) == RESET) return;
     TIM_ClearITPendingBit(TIM3, TIM_IT_Update);
+    g_ticks++;
+
+    if (g_motion_suppress_ticks && Ctl.InterfaceNum)
+        g_motion_suppress_ticks--;   /* time window since enumeration */
+
+    /* Not this device's turn: a PC would not ask now either. */
+    if (!poll_sched_due(&g_sched)) return;
 
     GPIOA->BSHR = PIN_DEBUG;
 
@@ -204,9 +224,6 @@ void TIM3_IRQHandler(void)
         GPIOA->BCR = PIN_DEBUG;
         return;
     }
-
-    if (g_motion_suppress_ticks)
-        g_motion_suppress_ticks--;   /* time window since enumeration */
 
     uint16_t len;
     uint8_t s = USBHSH_GetEndpData(
@@ -746,6 +763,116 @@ static uint8_t Port_Attached(void)
 }
 
 /******************************************************************************/
+/* Poll timing: SOF lock + bInterval
+ *
+ * TIM3 and the USB PHY run from the same crystal, so once TIM3 is aligned to a
+ * SOF it stays aligned. Without this the distance between the two was drawn at
+ * every boot, and moved the average latency of SOF-synchronous mice by up to
+ * 125 us between sessions.
+ *
+ * The SOF flag in host mode is not covered by the WCH examples. So it is
+ * checked, not trusted: three equal distances of 125 us or 1 ms, or the
+ * firmware says so in the log and keeps the free-running poll. */
+#define SOF_WAIT_US      1500u    /* a frame is 1000 us */
+#define PHASE_CHECK_TICKS 8000u   /* 1 s */
+
+static void TIM4_Clock_Init(void)     /* free-running 1 us clock */
+{
+    TIM_TimeBaseInitTypeDef t = {0};
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM4, ENABLE);
+    t.TIM_Period = 0xFFFF;
+    t.TIM_Prescaler = (SystemCoreClock / 1000000) - 1;
+    t.TIM_ClockDivision = TIM_CKD_DIV1;
+    t.TIM_CounterMode = TIM_CounterMode_Up;
+    TIM_TimeBaseInit(TIM4, &t);
+    TIM_Cmd(TIM4, ENABLE);
+}
+
+/* Wait for the next SOF. 1 = seen, 0 = timed out. */
+static uint8_t Sof_Wait(void)
+{
+    uint16_t start = (uint16_t)TIM4->CNT;
+    USBHSH->INT_FG = USBHS_UIF_HST_SOF;                 /* write 1 to clear */
+    while ((USBHSH->INT_FG & USBHS_UIF_HST_SOF) == 0)
+        if ((uint16_t)((uint16_t)TIM4->CNT - start) > SOF_WAIT_US) return 0;
+    return 1;
+}
+
+/* Interrupts off for up to ~5 ms: call it only when nothing is being measured
+   (after enumeration), never on the 8 kHz path. */
+static void Poll_Sync(void)
+{
+    uint8_t  kind = SOF_KIND_NONE, ok;
+    uint16_t t0, d[3] = {0};
+
+    g_locked = 0;
+    __disable_irq();
+    ok = Sof_Wait();
+    t0 = (uint16_t)TIM4->CNT;
+    for (uint8_t i = 0; ok && i < 3; i++)
+    {
+        ok = Sof_Wait();
+        uint16_t t = (uint16_t)TIM4->CNT;
+        d[i] = (uint16_t)(t - t0);
+        t0 = t;
+        if (i == 0) kind = poll_sof_kind(d[0]);
+        if (kind == SOF_KIND_NONE || poll_sof_kind(d[i]) != kind) ok = 0;
+    }
+
+    /* The measured SOF rate is the bus speed; the port register is the
+       fallback when there is no SOF to measure. */
+    uint8_t hs = ok ? (kind == SOF_KIND_MICROFRAME)
+                    : (USBHSH_CheckRootHubPortSpeed() == USB_HIGH_SPEED);
+    uint16_t period = POLL_LIKE_PC
+                      ? poll_period_ticks(hs, Ctl.Interface[0].InEndpInterval[0]) : 1;
+
+    if (ok && Sof_Wait())
+    {
+        TIM3->SWEVGR = TIM_UG;                          /* also restarts the prescaler */
+        TIM3->CNT = poll_cnt_at_sof();
+        TIM_ClearITPendingBit(TIM3, TIM_IT_Update);
+        g_locked = 1;
+    }
+    poll_sched_reset(&g_sched, period);
+    __enable_irq();
+
+    if (g_locked)
+        printf("[poll] locked to SOF (%s, %uus), ", hs ? "HS" : "FS/LS", d[0]);
+    else
+        printf("[poll] warn: SOF not usable (%u %u %u), free-running phase, ",
+               d[0], d[1], d[2]);
+    printf("bInterval=%u -> every %lu us\r\n",
+           Ctl.Interface[0].InEndpInterval[0],
+           (unsigned long)period * POLL_TICK_US);
+}
+
+/* Once a second: is TIM3 still where the lock left it? Runs in the main loop
+   with interrupts on; the SOF falls outside the poll ISR, so reading it here
+   costs the measurement nothing. Three bad reads in a row re-lock. */
+static void Poll_Check(void)
+{
+    static uint32_t last = 0;
+    static uint8_t  bad  = 0;
+
+    if (!g_locked || Ctl.InterfaceNum == 0) { bad = 0; last = g_ticks; return; }
+    if ((uint32_t)(g_ticks - last) < PHASE_CHECK_TICKS) return;
+    last = g_ticks;
+
+    if (!Sof_Wait()) { bad++; }
+    else
+    {
+        int16_t e = poll_phase_err((uint16_t)TIM3->CNT);
+        if (e < -3 || e > 3) bad++; else bad = 0;
+    }
+    if (bad >= 3)
+    {
+        bad = 0;
+        printf("[poll] phase lost, locking again\r\n");
+        Poll_Sync();
+    }
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -800,9 +927,11 @@ int main(void)
     }
 
     TIM2_Motion_Init(MOTION_PULSE_US);
+    TIM4_Clock_Init();
     TIM3_Init_8KHz();
+    if (s == ERR_SUCCESS) Poll_Sync();
 
-    printf("Running @ 8kHz\r\n");
+    printf("Running\r\n");
 
     while (1)
     {
@@ -851,6 +980,7 @@ g_button_state = 0;
                 g_det_saw_zero = 0; g_det_probe = 0; g_det_n = 0;
                 printf("Reconnected: %s\r\n",
                        Ctl.Interface[0].Type == DEC_MOUSE ? "Mouse" : "KB");
+                Poll_Sync();
             }
             else
             {
@@ -861,6 +991,7 @@ g_button_state = 0;
         if (retry_ticks) retry_ticks--;
 
         LED_Status_Update();
+        Poll_Check();
 
         Delay_Ms(10);
         CDC_Flush();

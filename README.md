@@ -285,7 +285,12 @@ is a few hundred bytes smaller than the script's but runs the same code.
 Outputs `ch32v307-usbhid-latency.hex` / `.bin`. Flash with the WCH-LinkE.
 `PA0` = click, `PA1` = motion pulse (100% hardware via TIM2, 1 µs timer
 prescaler; the pulse rises 1 tick, ~1&nbsp;µs, after the ISR starts the timer, and is 10&nbsp;µs wide).
-HID polling runs at **8&nbsp;kHz** (`bInterval=1` over microframes).
+HID polling follows the device's `bInterval`, like a PC: 8&nbsp;kHz for a
+high-speed mouse with `bInterval=1`, 1&nbsp;kHz for a full-speed one. The poll
+goes out ~10&nbsp;µs after the USB SOF, so its phase no longer changes at every
+boot. Build with `make POLL=8k` to poll every device at 8&nbsp;kHz as before.
+The boot log says which one is running: `[poll] locked to SOF ...`, or a warning
+if the SOF could not be used. **Not validated on a bench yet.**
 
 > **Which chip exactly?** The firmware targets the **CH32V30x_D8C** line at
 > **144&nbsp;MHz** (`SYSCLK_FREQ_144MHz_HSE` in `src/system_ch32v30x.c`; the

@@ -32,6 +32,9 @@ typedef struct {
 #define CFG_QUIET_DEFAULT_US  5000u
 #define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000, 5000, 5000 }
 
+/* Depois disto uma borda deixa de valer para holdoff e silencio. Maior que os
+   dois maximos do CONF (1 s) e bem menor que a volta do contador do PIO. */
+#define PAIR_FORGET_US       10000000u
 #define CONF_HOLDOFF_MAX_US  1000000u
 #define CONF_TIMEOUT_MIN_US  100u
 #define CONF_TIMEOUT_MAX_US  4000000u     /* lat_ns e u32: satura em 4,29 s */
@@ -56,6 +59,7 @@ typedef struct {
     uint32_t pend_t0, pend_seq, pend_us, last_t0, last_t1;
     bool     rest_token, rest_valid;   /* repouso: token = T0 pode rearmar */
     uint32_t rest_start;
+    uint32_t now_us, last_t0_us, last_t1_us;   /* para esquecer bordas velhas */
     /* lidos pelo core 0 no STAT */
     volatile uint32_t seq, ok, to, drop, order, stray, bounce;
 } pair_t;
