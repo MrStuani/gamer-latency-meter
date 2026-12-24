@@ -34,11 +34,14 @@
 #define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
 #define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
+#define FW_VERSION "ch32v307-usbhid-latency v1.1.0"
+
 /* 1 = poll at the endpoint's bInterval, like a PC (default).
    0 = poll every device at 8 kHz, as this firmware did before. */
 #ifndef POLL_LIKE_PC
 #define POLL_LIKE_PC 1
 #endif
+#define POLL_MODE_NAME (POLL_LIKE_PC ? "bInterval (like a PC)" : "8k (HS 8 kHz, FS/LS 1 kHz)")
 
 /* Boot-keyboard report is 8 bytes (modifier, reserved, 6 keycodes); it sizes
    s_hid_buf and bounds the key scan loop. */
@@ -855,7 +858,8 @@ static void Poll_Sync(void)
     else
         printf("[poll] warn: SOF not usable (%u %u %u), free-running phase, ",
                d[0], d[1], d[2]);
-    printf("bInterval=%u -> every %lu us\r\n",
+    printf("mode=%s bInterval=%u -> every %lu us\r\n",
+           POLL_LIKE_PC ? "bInterval" : "8k",
            Ctl.Interface[0].InEndpInterval[0],
            (unsigned long)period * POLL_TICK_US);
 }
@@ -985,8 +989,10 @@ int main(void)
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
 
-    printf("CH32V307 USB HID 8kHz Latency (CDC debug)\r\n");
-    printf("Clk: %lu MHz\r\n", (unsigned long)(SystemCoreClock / 1000000));
+    printf("%s\r\n", FW_VERSION);
+    printf("Clk: %lu MHz, poll mode: %s\r\n",
+           (unsigned long)(SystemCoreClock / 1000000), POLL_MODE_NAME);
+    printf("Period and SOF lock: see the [poll] line after enumeration\r\n");
 
     uint8_t  need_enum   = 0;
     uint16_t retry_ticks = 0;

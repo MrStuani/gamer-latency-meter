@@ -23,7 +23,7 @@ mantém o atributo original).
 
 Abra a porta serial do CH32 e ligue o mouse. O esperado:
 
-    [poll] locked to SOF (HS, 125us), bInterval=1 -> every 125 us
+    [poll] locked to SOF (HS, 125us), mode=bInterval bInterval=1 -> every 125 us
 
 Se vier `warn: SOF not usable`, o chip não dá esse sinal no modo host: a
 correção 1 não está valendo. Anote os três números entre parênteses.
