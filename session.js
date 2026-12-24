@@ -104,6 +104,10 @@ function parseAckConf(t) {
   return cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5]), opt(m[6]), opt(m[7]));
 }
 
+/* Duas configurações iguais: os campos que o firmware ecoa no #ACK CONF. */
+const CFG_KEYS = ["t0pull", "edge", "mode", "holdoff_us", "timeout_us", "rest_us", "quiet_us"];
+const sameCfg = (a, b) => Boolean(a && b) && CFG_KEYS.every((k) => a[k] === b[k]);
+
 function clearData() {
   DATA.click.length = 0; DATA.motion.length = 0;
   stCounters = emptyCounters();

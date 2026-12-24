@@ -77,29 +77,48 @@ async function applyConf() {
   const cfg = parseAckConf(await command(confLine(), "CONF"));
   if (!cfg) throw new Error(I18N.t("log.noReply", { cmd: "CONF" }));
   deviceCfg = cfg;
-  if (running) sessionCfg = cfg;
   return cfg;
 }
 
-/* START: envia CONF, espera o ACK, guarda a medição anterior como sessão, limpa
-   e só então inicia. Nada é descartado, então não há o que confirmar. A limpeza
-   vem antes do START para nenhuma amostra nova cair no meio dela. */
+/* Guarda a medição atual como sessão, limpa e envia START. A limpeza vem antes
+   do START para nenhuma amostra nova cair no meio dela. A sessão nova leva a
+   configuração que o dispositivo confirmou. Lança em #ERR ou sem resposta. */
+async function openSession() {
+  archiveSession();
+  clearData();
+  sessionCfg = deviceCfg;
+  await command("START", "START");
+  startedAt = Date.now();
+  elapsedFinal = 0;
+  running = true;
+}
+
+/* START: envia CONF, espera o ACK e abre uma sessão. Nada é descartado, então
+   não há o que confirmar. */
 async function startMeasurement() {
   try {
     await applyConf();
-    archiveSession();
-    clearData();
-    await command("START", "START");
+    await openSession();
   } catch (e) {
     log.e(e.message);
     redraw();
     return;
   }
-  sessionCfg = deviceCfg;
-  startedAt = Date.now();
-  elapsedFinal = 0;
-  running = true;
   renderSessions();
+  redraw();
+}
+
+/* Aplicar: com a medição rodando, o dispositivo passa a medir com a configuração
+   nova na hora. Se ela for diferente, a medição atual vira sessão e outra começa
+   (mesmo caminho do START): uma sessão só tem amostras de uma configuração.
+   Configuração igual não muda nada. */
+async function applyConfButton() {
+  try {
+    const cfg = await applyConf();
+    if (running && !sameCfg(cfg, sessionCfg)) { await openSession(); renderSessions(); }
+  } catch (e) {
+    log.e(e.message);
+  }
   redraw();
 }
 
@@ -405,9 +424,7 @@ function bindUI() {
   $("btn-theme").onclick = () =>
     applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 
-  $("btn-apply").onclick = async () => {
-    try { await applyConf(); } catch (e) { log.e(e.message); }
-  };
+  $("btn-apply").onclick = applyConfButton;
   $("btn-start").onclick = startMeasurement;
   $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
   $("btn-stat").onclick  = async () => { logNextStat = true; await sendLine("STAT"); };
