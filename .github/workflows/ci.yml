@@ -86,6 +86,12 @@ jobs:
             -DPICO_BOARD=pico2 -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
           cmake --build build-rp2350
 
+      - name: Build para o Pico comum (RP2040; compila, não validado)
+        run: |
+          cmake -S firmware-rp2350 -B build-rp2040 -G Ninja \
+            -DPICO_BOARD=pico -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+          cmake --build build-rp2040
+
       - uses: actions/upload-artifact@v4
         with:
           name: medidor-rp2350

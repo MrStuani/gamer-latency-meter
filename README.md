@@ -351,9 +351,9 @@ the scope matches what software on a desktop would see:
 - **Primary report only.** Auxiliary reports (wheel/vendor, different Report ID)
   are ignored so they cannot corrupt click/motion state — same intent as a PC
   merging them, but only the meaningful report drives the GPIO.
-- **Click arming.** The CLICK line only goes active after the first clean
-  "buttons=0" frame, so a plug-in burst or a device that reports junk while the
-  host enumerates can never produce a spurious click.
+- **Click arming.** A button that is already down when the mouse enumerates
+  only counts after it is released once, so a plug-in burst or a device that
+  reports junk while the host enumerates can never produce a spurious click.
 - **Plug-in window.** For the first ~50&nbsp;ms after enumeration, both click
   and motion are suppressed during the device's own "settle/handshake" burst;
   genuine movement reported by the device afterwards is passed through.
@@ -369,6 +369,11 @@ cmake --build build
 
 Console is USB CDC (TinyUSB), UART disabled. Drop the resulting `.uf2` on the
 Pico 2 and it shows up as a serial port for the web app.
+
+**Original Pico (RP2040):** the same code builds with `-DPICO_BOARD=pico`
+(and no `PICO_PLATFORM`); CI builds it too. It compiles; it has **not been
+validated on a board**. The RP2040 runs at 125&nbsp;MHz, so one timestamp tick
+is 16&nbsp;ns instead of ~13&nbsp;ns (the app reads the clock from `#STAT`).
 
 ## Serial protocol
 
