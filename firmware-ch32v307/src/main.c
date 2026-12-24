@@ -848,7 +848,10 @@ static void Poll_Sync(void)
 
 /* Once a second: is TIM3 still where the lock left it? Runs in the main loop
    with interrupts on; the SOF falls outside the poll ISR, so reading it here
-   costs the measurement nothing. Three bad reads in a row re-lock. */
+   costs the measurement nothing. Three bad reads in a row mark the lock as
+   lost. It is NOT re-locked here: Poll_Sync turns interrupts off for up to
+   ~6 ms, and a measurement may be running (a click in that window would come
+   out ~6 ms late). Re-plugging the mouse re-enumerates and locks again. */
 static void Poll_Check(void)
 {
     static uint32_t last = 0;
@@ -867,8 +870,8 @@ static void Poll_Check(void)
     if (bad >= 3)
     {
         bad = 0;
-        printf("[poll] phase lost, locking again\r\n");
-        Poll_Sync();
+        g_locked = 0;
+        printf("[poll] warn: phase lost, free-running now; re-plug the mouse to lock again\r\n");
     }
 }
 
