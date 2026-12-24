@@ -12,6 +12,10 @@ Os números de pino abaixo são sugestões.
 
 ## F1. Autoteste
 
+> **Implementado** (medidor v2.2.0, botão **Autoteste** no app). Detalhes em
+> `docs/protocol.md`, seção "Autoteste". Compila e passa nos testes; falta
+> validar na bancada (`docs/bancada.md`, item 9).
+
 **Problema.** Hoje não há como saber se o medidor mede certo sem outro
 instrumento. Um erro de fiação, de clock ou de pareamento só aparece como
 "número estranho".

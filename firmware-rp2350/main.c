@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v2.1.0
+ * medidor-rp2350 v2.2.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (parser.js / serial.js).
  *
  * Pinos (troque nos #defines):
@@ -7,6 +7,8 @@
  *   GP3 = T1_CLICK   (saida de clique do CH32V307)
  *   GP4 = T1_MOTION  (saida de movimento do CH32V307)
  *   GND comum com o CH32V307.
+ *   GP6 -> GP2 e GP7 -> GP3, cada um com 1 kOhm: so para o autoteste (SELFTEST,
+ *         selftest.h). Fora do autoteste GP6/GP7 ficam como entrada.
  *
  * Arquitetura:
  *   PIO0: 3 SMs (uma por canal) iniciadas em sincronia, cada uma com contador
@@ -16,6 +18,7 @@
  *           e as interrupcoes do USB ficam nesse core.
  *   Core 1: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c),
  *           sem interrupcao do USB no caminho.
+ *   PIO1: 1 SM, gerador do autoteste (selftest.pio), parado fora do SELFTEST.
  *
  * Protocolo v2: toda mensagem para o host vai num pacote COBS + CRC16 terminado
  * em 0x00 (proto.c). Payload de um frame de medicao (20 bytes, little-endian):
@@ -37,15 +40,17 @@
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
 #include "edge_ts.pio.h"
+#include "selftest.pio.h"
 #include "measure.h"
 #include "proto.h"
+#include "selftest.h"
 
 /* O mesmo codigo roda no Pico 2 (RP2350, 150 MHz) e no Pico (RP2040,
    125 MHz); o #VER diz qual e. O app le o clock no #STAT (hz=). */
 #if PICO_RP2040
-#define FW_VERSION      "medidor-rp2040 v2.1.0"
+#define FW_VERSION      "medidor-rp2040 v2.2.0"
 #else
-#define FW_VERSION      "medidor-rp2350 v2.1.0"
+#define FW_VERSION      "medidor-rp2350 v2.2.0"
 #endif
 
 #define PIN_T0          2
@@ -84,6 +89,22 @@ static volatile uint32_t st_fifo_full, st_ring_ovf;
    T1 do eixo em teste separados. */
 static volatile uint32_t st_stall_t0, st_stall_t1;
 
+/* ---------------- autoteste (core 1 dono) ----------------
+   Usa um pareamento e uma configuracao proprios (PS, ST.cfg): os contadores e
+   a configuracao do usuario nao mudam, e nenhum frame vai para o anel. */
+static PIO  gen = pio1;
+static uint off_gen;
+#define SM_GEN 0
+static pair_t PS;
+static struct {
+    bool     on;
+    cfg_t    cfg;
+    uint32_t n, sent, period_us, next_us, hold_count, pio_count;
+    st_acc_t acc;
+} ST;
+static char st_msg[PROTO_MAX_PAYLOAD + 1];     /* resultado: core 1 escreve, core 0 manda */
+static volatile bool st_msg_ready;
+
 /* ---------------- ring core1 -> core0 ---------------- */
 static uint8_t ring[RING_N][FRAME_LEN];
 static volatile uint32_t ring_wr, ring_rd;
@@ -113,6 +134,10 @@ static void update_timing(void) {
     pair_config(&P, &cfg, hz_sys);
 }
 
+/* Durante o autoteste o caminho normal usa a configuracao e o pareamento dele. */
+static const cfg_t *cur_cfg(void)  { return ST.on ? &ST.cfg : &cfg; }
+static pair_t      *cur_pair(void) { return ST.on ? &PS : &P; }
+
 static void sm_setup(uint sm, uint pin, bool rising) {
     uint off = rising ? off_rise : off_fall;
     pio_sm_config c = rising ? edge_rise_program_get_default_config(off)
@@ -129,6 +154,7 @@ static void sm_setup(uint sm, uint pin, bool rising) {
 }
 
 static void hw_restart(bool enable) {
+    const cfg_t *c = cur_cfg();
     pio_set_sm_mask_enabled(pio, 0x7, false);
 
     for (int i = 0; i < 3; i++) {
@@ -136,8 +162,8 @@ static void hw_restart(bool enable) {
         pio_sm_set_consecutive_pindirs(pio, i, sm_pin[i], 1, false);
         gpio_disable_pulls(sm_pin[i]);
     }
-    if (cfg.t0pull == PULL_UP)   gpio_pull_up(PIN_T0);
-    if (cfg.t0pull == PULL_DOWN) gpio_pull_down(PIN_T0);
+    if (c->t0pull == PULL_UP)   gpio_pull_up(PIN_T0);
+    if (c->t0pull == PULL_DOWN) gpio_pull_down(PIN_T0);
     /* T1 (ativos em alto, saidas push-pull do CH32): pull-down fraco para nao
        flutuar com o CH32 desligado, em reset ou sem fio, quando ruido viraria
        T1. Com o CH32 ligado ele nao muda nada. RP2350 A2, erratum E9: depois
@@ -148,12 +174,12 @@ static void hw_restart(bool enable) {
     gpio_pull_down(PIN_T1_MOTION);
     busy_wait_us(200);                                   /* deixa o nivel assentar antes de ler */
 
-    sm_setup(SM_T0,  PIN_T0,        cfg.t0_rising);
+    sm_setup(SM_T0,  PIN_T0,        c->t0_rising);
     sm_setup(SM_CLK, PIN_T1_CLICK,  T1_RISING);
     sm_setup(SM_MOT, PIN_T1_MOTION, T1_RISING);
     pio->fdebug = 0x7u << PIO_FDEBUG_RXSTALL_LSB;          /* W1C; pio_sm_init nao limpa */
 
-    pair_restart(&P);
+    pair_restart(cur_pair());
     if (enable) pio_enable_sm_mask_in_sync(pio, 0x7);    /* mesma base de tempo nas 3 SMs */
 }
 
@@ -164,7 +190,89 @@ static void clear_stats(void) {
     st_stall_t0 = st_stall_t1 = 0;
 }
 
+/* Gerador no PIO1: GP6/GP7 saem baixos. */
+static void gen_on(void) {
+    pio_sm_set_enabled(gen, SM_GEN, false);
+    pio_sm_config c = selftest_gen_program_get_default_config(off_gen);
+    sm_config_set_set_pins(&c, ST_PIN_A, 2);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, 1.0f);
+    pio_gpio_init(gen, ST_PIN_A);
+    pio_gpio_init(gen, ST_PIN_B);
+    pio_sm_init(gen, SM_GEN, off_gen, &c);
+    pio_sm_set_pins_with_mask(gen, SM_GEN, 0, (1u << ST_PIN_A) | (1u << ST_PIN_B));
+    pio_sm_set_consecutive_pindirs(gen, SM_GEN, ST_PIN_A, 2, true);
+    pio_sm_set_enabled(gen, SM_GEN, true);
+}
+
+/* GP6/GP7 soltos: com os jumpers no lugar, nao podem pesar no T0 nem no T1
+   da medicao normal. Sem pull (o pad sai do reset com pull-down, que brigaria
+   pelo jumper com o pull-up do T0) e sem buffer de entrada (o erratum E9 do
+   RP2350 e uma fuga pelo buffer de entrada). Tambem no boot. */
+static void gen_off(void) {
+    pio_sm_set_enabled(gen, SM_GEN, false);
+    pio_sm_set_consecutive_pindirs(gen, SM_GEN, ST_PIN_A, 2, false);
+    const uint pins[2] = { ST_PIN_A, ST_PIN_B };
+    for (int i = 0; i < 2; i++) {
+        gpio_init(pins[i]);                 /* SIO, entrada */
+        gpio_disable_pulls(pins[i]);
+        gpio_set_input_enabled(pins[i], false);
+    }
+}
+
+static void st_emit(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
+    (void)seq; (void)lat;
+    st_acc_frame(&ST.acc, type, t0, t1);
+}
+
+static void st_publish(void) {
+    __dmb();
+    st_msg_ready = true;
+}
+
+static void st_begin(uint32_t n, uint32_t delay_us) {
+    update_timing();
+    selftest_cfg(delay_us, &ST.cfg);
+    memset(&PS, 0, sizeof PS);
+    PS.emit = st_emit;
+    pair_config(&PS, &ST.cfg, hz_sys);
+    uint32_t cycles = selftest_cycles(delay_us, hz_sys);
+    st_acc_init(&ST.acc, n, cycles);
+    ST.n = n; ST.sent = 0;
+    ST.period_us  = selftest_period_us(delay_us);
+    ST.pio_count  = selftest_pio_count(cycles);
+    ST.hold_count = (uint32_t)((uint64_t)ST_HOLD_US * hz_sys / 1000000ull);
+    gen_on();
+    ST.on = true;
+    hw_restart(true);
+    ST.next_us = time_us_32() + ST_SETTLE_US;
+}
+
+static void st_finish(bool aborted) {
+    pio_set_sm_mask_enabled(pio, 0x7, false);
+    gen_off();
+    st_report(&ST.acc, PS.stray, aborted, hz_sys, st_msg, sizeof st_msg);
+    ST.on = false;
+    hw_restart(false);               /* pinos e pareamento do usuario de volta, parado */
+    st_publish();
+}
+
+/* Um par por periodo; o atraso sai exato do PIO, o instante do par nao importa. */
+static void st_step(uint32_t now) {
+    if ((int32_t)(now - ST.next_us) < 0) return;
+    if (ST.sent < ST.n) {
+        pio_sm_put(gen, SM_GEN, ST.pio_count);
+        pio_sm_put(gen, SM_GEN, ST.hold_count);
+        ST.sent++;
+        ST.next_us += ST.period_us;
+    } else {
+        st_finish(false);            /* um periodo depois do ultimo par: tudo ja chegou */
+    }
+}
+
 static void handle_cmd(const cmd_t *c) {
+    /* Qualquer comando interrompe o autoteste antes de rodar. */
+    if (ST.on) st_finish(true);
     switch (c->op) {
     case CMD_RESET:
         cfg = CFG_DEFAULT; g_running = false; clear_stats();
@@ -182,6 +290,11 @@ static void handle_cmd(const cmd_t *c) {
         sess_cur = c->sess;                    /* depois de zerar: STAT com este numero ja vem zerado */
         update_timing(); hw_restart(true); g_running = true;
         break;
+    case CMD_SELFTEST:
+        /* O core 0 ja recusou com a medicao rodando; isto cobre um START na fila. */
+        if (g_running) { snprintf(st_msg, sizeof st_msg, "#SELFTEST falhou motivo=medindo"); st_publish(); }
+        else st_begin(c->n, c->delay_us);
+        break;
     }
 }
 
@@ -194,24 +307,29 @@ static void measure_loop(void) {
 
         cmd_t cmd;
         while (cmdq_pop(&g_q, &cmd)) handle_cmd(&cmd);
-        if (!g_running) { tight_loop_contents(); continue; }
+        if (ST.on) st_step(now);
+        if (!g_running && !ST.on) { tight_loop_contents(); continue; }
 
-        uint t1sm = cfg.mode ? SM_MOT : SM_CLK;
-        uint off  = cfg.mode ? SM_CLK : SM_MOT;
+        const cfg_t *cc = cur_cfg();
+        pair_t *pp = cur_pair();
+        uint t1sm = cc->mode ? SM_MOT : SM_CLK;
+        uint off  = cc->mode ? SM_CLK : SM_MOT;
 
-        if (pio_sm_is_rx_fifo_full(pio, SM_T0)) st_fifo_full++;
+        /* No autoteste uma perda aparece no veredito (falta amostra), nao nos
+           contadores da medicao. */
+        if (!ST.on && pio_sm_is_rx_fifo_full(pio, SM_T0)) st_fifo_full++;
         uint32_t m0 = 1u << (PIO_FDEBUG_RXSTALL_LSB + SM_T0), m1 = 1u << (PIO_FDEBUG_RXSTALL_LSB + t1sm);
         uint32_t fd = pio->fdebug & (m0 | m1);
         if (fd) {
-            if (fd & m0) st_stall_t0++;
-            if (fd & m1) st_stall_t1++;
+            if (!ST.on && (fd & m0)) st_stall_t0++;
+            if (!ST.on && (fd & m1)) st_stall_t1++;
             pio->fdebug = fd;                                /* W1C */
         }
-        while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  pair_t0(&P, ~pio_sm_get(pio, SM_T0), time_us_32());   /* T0 primeiro */
-        while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(&P, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
+        while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  pair_t0(pp, ~pio_sm_get(pio, SM_T0), time_us_32());   /* T0 primeiro */
+        while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(pp, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
         while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);             /* eixo nao testado */
 
-        pair_poll(&P, time_us_32(), gpio_get(PIN_T0) == cfg.t0_rising);   /* depois dos FIFOs */
+        pair_poll(pp, time_us_32(), gpio_get(PIN_T0) == cc->t0_rising);   /* depois dos FIFOs */
     }
 }
 
@@ -264,6 +382,19 @@ static void handle_line(char *s) {
     }
     else if (!strcmp(s, "STOP"))  { if (enqueue(CMD_STOP,  0, NULL)) reply("#ACK STOP"); }
     else if (!strcmp(s, "RESET")) { if (enqueue(CMD_RESET, 0, NULL)) reply("#ACK RESET"); }
+    else if (!strncmp(s, "SELFTEST ", 9)) {
+        static const char *const err[] = { "", "sintaxe", "faixa" };
+        uint32_t n, d;
+        int r = selftest_parse(s + 9, &n, &d);
+        if (r != ST_PARSE_OK) { reply("#ERR SELFTEST %s", err[r]); return; }
+        if (g_running)        { reply("#ERR SELFTEST medindo"); return; }
+        cmd_t m;
+        memset(&m, 0, sizeof m);
+        m.op = CMD_SELFTEST; m.n = n; m.delay_us = d;
+        if (!cmdq_push(&g_q, &m)) { reply("#ERR ocupado"); return; }
+        /* O resultado (#SELFTEST ...) vem depois, quando o core 1 terminar. */
+        reply("#ACK SELFTEST %lu %lu", (unsigned long)n, (unsigned long)d);
+    }
     else if (!strncmp(s, "CONF ", 5)) {
         static const char *const err[] = { "", "sintaxe", "pull", "faixa" };
         cfg_t c;
@@ -304,6 +435,7 @@ static void usb_loop(void) {
             } else if (len < sizeof line - 1) line[len++] = ch;
         }
         drain_frames();
+        if (st_msg_ready) { reply("%s", st_msg); st_msg_ready = false; }
         if (n <= 0 && ring_rd == ring_wr) sleep_us(100);
     }
 }
@@ -314,6 +446,8 @@ int main(void) {
     P.emit = emit;
     off_rise = pio_add_program(pio, &edge_rise_program);
     off_fall = pio_add_program(pio, &edge_fall_program);
+    off_gen  = pio_add_program(gen, &selftest_gen_program);
+    gen_off();                                               /* GP6/GP7 soltos desde o boot */
     update_timing();
     hw_restart(false);                                       /* pronto, parado, aguardando START */
     cmdq_init(&g_q);

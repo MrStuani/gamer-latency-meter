@@ -77,9 +77,12 @@ STOP           (desliga as SMs e descarta o T0 pendente)
 STAT           (status/contadores em texto, prefixo '#')
 VERSION        (versão do firmware)
 RESET          (para, zera os contadores e volta à config default)
+SELFTEST <n> <atraso_us>
+               (autoteste, desde a v2.2.0: n de 1 a 2000, atraso de 1 a 10000 µs;
+                ver "Autoteste" abaixo)
 ```
 
-O core 0 responde e põe CONF, START, STOP e RESET numa fila para o core 1,
+O core 0 responde e põe CONF, START, STOP, RESET e SELFTEST numa fila para o core 1,
 que os executa **na ordem em que chegaram** (desde a v2.1.0; antes, comandos
 que chegassem juntos rodavam sempre na ordem RESET, CONF, STOP, START, e um
 segundo CONF podia sobrescrever o primeiro). Cada CONF leva a sua config e
@@ -273,13 +276,54 @@ Decisões deliberadas:
 - Metadados em `.csv` nunca contêm aspas cruas (senão o Excel engole linhas
   seguintes); os cabeçalhos ficam entre aspas duplas.
 
-## Pinos (Pico 2)
+## Autoteste (`SELFTEST`, desde a v2.2.0)
+
+O Pico gera `n` pares T0 → T1 com atraso exato e mede os próprios pulsos pelo
+caminho normal (PIO0 → pareamento). Confere clock, PIO, sincronizador de
+entrada e pareamento; não confere o CH32 nem o T0 físico.
+
+- **Ligação:** jumpers GP6 → GP2 e GP7 → GP3, cada um com 1 kΩ em série, e
+  o CH32 desligado do GP3 (ele venceria o resistor). Fora do autoteste (e desde o
+  boot) GP6 e GP7 ficam soltos: entrada sem pull e sem buffer de entrada, e
+  os jumpers podem ficar no lugar.
+- **Gerador:** 1 SM do PIO1 (`selftest.pio`). Sobe GP6, espera um número
+  exato de ciclos e sobe GP7; os dois ficam altos por atraso + 1 ms e descem.
+  Um par a cada atraso + 5 ms. O atraso em ciclos é arredondado para par (o
+  contador anda 1 a cada 2 ciclos).
+- **Configuração própria:** T0 na subida, eixo clique, holdoff = atraso +
+  3 ms, timeout = atraso + 1 ms, repouso e silêncio de 1 ms. A configuração e
+  os contadores do usuário não mudam, e nenhum frame vai para o host.
+- **Critério:** cada amostra dentro de ±1 contagem (±2 ciclos) do esperado.
+- **Respostas:** `#ACK SELFTEST <n> <atraso_us>` na hora; o resultado vem
+  num pacote de texto quando o teste acaba (≈ 5 ms + n × período):
+
+```
+#SELFTEST ok n=<amostras>/<pedidos> esperado_ns=<ns> min_ns=<ns> max_ns=<ns> fora=<n> primeiro_ns=<ns> timeouts=<n> order=<n> dropped=<n> stray=<n>
+#SELFTEST falhou motivo=<m> (mesmos campos)
+#SELFTEST falhou motivo=medindo
+```
+
+| `motivo` | quando |
+|---|---|
+| `sem_t0` | nenhum T0 chegou (jumper GP6 → GP2) |
+| `sem_t1` | T0 chegou, T1 nunca (jumper GP7 → GP3, ou o CH32 ligado no GP3) |
+| `desvio` | alguma amostra fora de ±2 ciclos; `primeiro_ns` é a primeira |
+| `perdas` | faltou amostra, ou houve timeout, order, dropped ou T1 solto |
+| `interrompido` | outro comando da fila (CONF, START, STOP, RESET) chegou antes do fim |
+| `medindo` | o START estava na fila antes do SELFTEST |
+
+- **Erros:** `#ERR SELFTEST sintaxe`, `#ERR SELFTEST faixa`, e
+  `#ERR SELFTEST medindo` com a medição rodando.
+
+## Pinos (Pico 2 e Pico)
 
 | Pino GPIO | Função          |
 |-----------|-----------------|
 | GP2       | T0 (ground truth, rewireável) |
 | GP3       | T1_CLICK (saída do tradutor)  |
 | GP4       | T1_MOTION (saída do tradutor) |
+| GP6       | autoteste: saída para o T0 (jumper com 1 kΩ até GP2) |
+| GP7       | autoteste: saída para o T1 (jumper com 1 kΩ até GP3) |
 | USB       | CDC (config/dados)            |
 
 Alterações de pino/especificações nos `#define` de `main.c`.

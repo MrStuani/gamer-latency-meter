@@ -8,7 +8,7 @@ resultado esperado e o espaço para anotar.
 **Antes de começar**
 
 - **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
-  "depois" é o branch `revisao` (CH32 `v1.1.0`, medidor `v2.1.0`). Em cada
+  "depois" é o branch `revisao` (CH32 `v1.1.0`, medidor `v2.2.0`). Em cada
   medida, anote a versão do CH32 (o log de boot mostra a versão e o modo) e
   qual medidor fez a medida: o `#VER` no app diz `medidor-rp2350` (Pico 2) ou
   `medidor-rp2040` (Pico). Os itens 1 a 7 valem para as duas placas; o item 8
@@ -175,8 +175,8 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
 3. Faça o item 7 (A contra A) também com o Pico, para ter o piso dele.
 
 **Esperado.**
-- `#VER medidor-rp2350 v2.1.0` com `hz=150000000`, e `#VER medidor-rp2040
-  v2.1.0` com `hz=125000000`.
+- `#VER medidor-rp2350 v2.2.0` com `hz=150000000`, e `#VER medidor-rp2040
+  v2.2.0` com `hz=125000000`.
 - As medianas das duas placas ficam a menos do piso uma da outra: o T0 e o T1
   são os mesmos, e só muda a resolução (13,3 ns contra 16 ns), que é muito
   menor que o espalhamento do mouse.
@@ -195,6 +195,26 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
 | 3 | Pico 2 | | | | | |
 | 3 | Pico | | | | | |
 | **piso A contra A (item 7)** | Pico 2: | | | Pico: | | |
+
+## 9. Autoteste (F1)
+
+**Como.** Jumpers GP6 → GP2 e GP7 → GP3, cada um com 1 kΩ, e o CH32
+desligado do GP3. Conecte o app e aperte **Autoteste** (500 pares de 100 µs,
+uns 3 s). Faça nas duas placas. Depois tire o jumper GP7 → GP3 e repita.
+
+**Esperado.**
+- Com os dois jumpers: `#SELFTEST ok n=500/500 esperado_ns=100000`, com
+  `min_ns` e `max_ns` a no máximo 13 ns (Pico 2) ou 16 ns (Pico) de 100000.
+- Sem o jumper do T1: `#SELFTEST falhou motivo=sem_t1`.
+- Depois do autoteste, uma medição normal (com o CH32 de volta no GP3)
+  funciona como antes, com os jumpers ainda no lugar.
+
+| Placa | Jumpers | Linha `#SELFTEST` (copie) |
+|---|---|---|
+| Pico 2 | os dois | |
+| Pico 2 | sem GP7 → GP3 | |
+| Pico | os dois | |
+| Pico | sem GP7 → GP3 | |
 
 ---
 

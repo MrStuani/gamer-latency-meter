@@ -219,6 +219,17 @@ no false edges, but at a wrong level. If you unplug the CH32 while the Pico
 stays on, add an external pull-down on `GP3`/`GP4` (a few kΩ; check the
 erratum in the RP2350 datasheet for the value) or re-plug the Pico.
 
+### Self-test (meter firmware v2.2.0+)
+
+The **Self-test** button makes the Pico check itself: it generates 500 T0 → T1
+pairs with an exact 100&nbsp;µs delay on `GP6`/`GP7` (PIO1) and measures them
+through the normal path. Wire `GP6` → `GP2` and `GP7` → `GP3`, each through a
+1&nbsp;kΩ resistor, and disconnect the CH32 from `GP3` while it runs. Outside the
+self-test `GP6`/`GP7` are inputs, so the jumpers can stay. The result (pass,
+or the reason and where to look) goes to the event log. It covers the clock,
+the PIO, the input synchronizer and the pairing; not the CH32 nor the physical
+T0. Compiles and passes the PC tests; not yet validated on hardware.
+
 ### Measuring the motion axis (T1_MOTION)
 
 The translator's `PA1` motion pulse is generated from the **USB-HID data the PC

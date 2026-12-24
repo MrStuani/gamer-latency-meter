@@ -45,6 +45,9 @@ jobs:
       - name: Fase E da revisão (robustez)
         run: node tests/fase_e.test.mjs
 
+      - name: Autoteste pelo app (F1)
+        run: node tests/fase_f.test.mjs
+
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
@@ -59,6 +62,9 @@ jobs:
 
       - name: Protocolo v2 do RP2350 (gcc do runner)
         run: node tests/proto.test.mjs
+
+      - name: Autoteste do medidor (gcc do runner)
+        run: node tests/selftest.test.mjs
 
   ch32v307:
     name: Firmware CH32V307 (GCC comum; o build oficial é o do MounRiver)

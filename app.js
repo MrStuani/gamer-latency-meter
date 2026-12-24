@@ -358,6 +358,9 @@ function setUi(on) {
   $("btn-stop").disabled = !on;
   $("btn-stat").disabled = !on;
   $("btn-reset").disabled = !on;
+  /* setUi também redesenha (idioma, sessões): só a desconexão encerra o autoteste */
+  if (!on) selftestDone();
+  $("btn-selftest").disabled = !on || selftestTimer !== null;
   const anyData = DATA.click.length > 0 || DATA.motion.length > 0;
   EXPORT_KINDS.forEach((kind) => {
     const btn = $("btn-export-" + kind);
@@ -433,6 +436,50 @@ async function resetDevice() {
   cfgNote();
   log.m(I18N.t("log.resetDone"));
   redraw();
+}
+
+/* ============================ autoteste (F1) ============================ */
+/* O Pico gera SELFTEST_N pares T0 -> T1 com atraso exato (PIO1, GP6/GP7) e
+   mede pelo caminho normal. O ACK sai na hora; o resultado (#SELFTEST ...) vem
+   quando o teste acaba. Nenhum frame vai para a sessão. */
+const SELFTEST_N = 500;
+const SELFTEST_DELAY_US = 100;
+/* selftest.h: atraso + ST_HOLD_US + ST_GAP_US por par, ST_SETTLE_US antes */
+const SELFTEST_MS = 5 + SELFTEST_N * (SELFTEST_DELAY_US + 1000 + 4000) / 1000;
+let selftestExtraMs = 3000;        // margem sobre a duração prevista
+let selftestTimer = null;
+
+function selftestDone() {
+  clearTimeout(selftestTimer);
+  selftestTimer = null;
+  $("btn-selftest").disabled = !writer;
+}
+
+async function runSelftest() {
+  if (running) { log.e(I18N.t("log.selftestBusy")); return; }
+  $("btn-selftest").disabled = true;
+  try { await command(`SELFTEST ${SELFTEST_N} ${SELFTEST_DELAY_US}`, "SELFTEST"); }
+  catch (e) { log.e(e.message); selftestDone(); return; }
+  log.m(I18N.t("log.selftestRun"));
+  clearTimeout(selftestTimer);
+  selftestTimer = setTimeout(() => { log.e(I18N.t("log.selftestNoResult")); selftestDone(); },
+                             SELFTEST_MS + selftestExtraMs);
+}
+
+/* "#SELFTEST ok n=500/500 esperado_ns=... min_ns=... max_ns=... ..." ou
+   "#SELFTEST falhou motivo=<m> ...". A linha crua já foi para o log. */
+function selftestResult(t) {
+  selftestDone();
+  const kv = {};
+  for (const m of t.matchAll(/(\w+)=(\S+)/g)) kv[m[1]] = m[2];
+  const us = (k) => Report.num(Number(kv[k]) / 1000, 3);
+  if (/^#SELFTEST ok\b/.test(t)) {
+    log.m(`${I18N.t("log.selftestOk")}: n=${kv.n} · ${us("esperado_ns")} µs · min ${us("min_ns")} · max ${us("max_ns")} µs`);
+    return;
+  }
+  const key = "selftest.why." + kv.motivo;
+  const why = I18N.t(key);
+  log.e(`${I18N.t("log.selftestFail")} (${kv.motivo || "?"})` + (why !== key ? ": " + why : ""));
 }
 
 /* ============================ zoom do pinout ============================ */
@@ -594,6 +641,7 @@ function bindUI() {
     catch (e) { logNextStat = false; log.e(I18N.t("log.noReply", { cmd: "STAT" }) + " " + e); }
   };
   $("btn-reset").onclick = resetDevice;
+  $("btn-selftest").onclick = runSelftest;
 
   $("cfg-preset").addEventListener("change", (e) => {
     if (e.target.value) applyPreset(e.target.value);

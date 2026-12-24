@@ -79,9 +79,13 @@ uint8_t session_next(uint8_t s);
    comandos rodam na ordem em que chegaram, e cada um leva a sua config
    (CONF) e o seu numero de sessao (START): um segundo CONF nao sobrescreve
    o primeiro durante a copia. Cabem CMDQ_N - 1. */
-enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 3, CMD_RESET = 4 };
+enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 3, CMD_RESET = 4, CMD_SELFTEST = 5 };
 #define CMDQ_N 8u               /* potencia de 2 */
-typedef struct { uint8_t op; uint8_t sess; cfg_t cfg; } cmd_t;
+typedef struct {
+    uint8_t  op, sess;
+    cfg_t    cfg;               /* CONF */
+    uint32_t n, delay_us;       /* SELFTEST (selftest.h) */
+} cmd_t;
 typedef struct { cmd_t q[CMDQ_N]; uint32_t head, tail; } cmdq_t;   /* head: core 0; tail: core 1 */
 void cmdq_init(cmdq_t *q);
 bool cmdq_push(cmdq_t *q, const cmd_t *c);   /* core 0; false = cheia */

@@ -63,6 +63,11 @@ function handleText(t) {
     if (logNextStat) { logNextStat = false; log.m(t); }
     return;
   }
+  if (t.startsWith("#SELFTEST")) {
+    log.m(t);
+    selftestResult(t);
+    return;
+  }
   if (t.startsWith("#VER")) {
     devInfo.ver = t.replace(/^#VER\s*/i, "").trim() || null;
     log.m(t);
