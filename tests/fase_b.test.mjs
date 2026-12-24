@@ -235,17 +235,25 @@ const MS = 1000000;   // 1 ms em ns
 /* ---------- B6: frame perdido no começo ---------- */
 {
   const A = createApp();
-  await A.startOk();
-  A.pump(frame(0, 0, 5, MS));
+  await A.startOk("#ACK START 1");
+  A.pump(frame(0, 0, 5, MS, 1));
   ok("B6 primeiro seq 5 depois do START conta 4 perdidos", A.get("stCounters.lost") === 4, A.get("stCounters"));
 
   /* depois de "Limpar" no meio da medição o próximo seq é desconhecido */
   A.click("btn-clear");
-  A.pump(frame(0, 0, 50, MS));
+  A.pump(frame(0, 0, 50, MS, 1));
   ok("B6 depois de Limpar o primeiro seq não conta perda", A.get("stCounters.lost") === 0, A.get("stCounters"));
-  A.pump(frame(0, 0, 52, MS));
+  A.pump(frame(0, 0, 52, MS, 1));
   ok("B6 depois de Limpar um buraco conta", A.get("stCounters.lost") === 1, A.get("stCounters"));
   A.dispose();
+
+  /* firmware v2.0.x: sem número de sessão, um frame antigo pode chegar depois do
+     ACK com seq alto; contar perda a partir de 1 inventaria centenas */
+  const O = createApp();
+  await O.startOk("#ACK START");
+  O.pump(frame(0, 0, 900, MS, 0));
+  ok("B6 firmware v2.0.x: primeiro seq desconhecido", O.get("stCounters.lost") === 0, O.get("stCounters"));
+  O.dispose();
 }
 
 done();

@@ -15,7 +15,9 @@ let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 /* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
 const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0 });
 let stCounters = emptyCounters();
-let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/limpar)
+/* Último seq recebido. null = desconhecido (depois de "Limpar", ou firmware
+   sem número de sessão); 0 = START com número confirmado: o próximo é o 1. */
+let lastSeq = null;
 /* Quais frames entram (B2/B3). rxOpen fecha entre a limpeza do START e o ACK.
    rxSess é o número da sessão (byte 3 do frame) que o #ACK START informou;
    null = firmware v2.0.x, que manda sempre 0: aceita qualquer frame. */
@@ -32,6 +34,9 @@ function rxOnReply(t) {
     rxAwaitStart = false;
     rxSess = m[1] && Number(m[1]) > 0 ? Number(m[1]) : null;
     rxOpen = true;
+    /* Com número, todo frame que passa é da sessão nova, que começa no seq 1.
+       Sem número (v2.0.x) um frame antigo ainda pode chegar: seq desconhecido. */
+    lastSeq = rxSess === null ? null : 0;
   } else if (/^#ACK (STOP|RESET)\b/.test(t)) {
     rxOpen = false;
   }
@@ -151,7 +156,7 @@ const sameCfg = (a, b) => Boolean(a && b) && CFG_KEYS.every((k) => a[k] === b[k]
 function clearData() {
   DATA.click.length = 0; DATA.motion.length = 0;
   stCounters = emptyCounters();
-  lastSeq = 0;
+  lastSeq = null;
   devInfo.order = 0; devInfo.stray = 0; devInfo.bounce = 0;
   for (const k of LOSS_KEYS) devInfo[k] = 0;
   lossLogged = 0;

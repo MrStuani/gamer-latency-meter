@@ -108,6 +108,9 @@ crc   2  CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF, sem reflexão) de ver..pay
   amostras e gerar uma falsa).
 - **Frames perdidos**: cada `seq` gera exatamente um frame (MEASURE, TIMEOUT,
   ORDER ou DROPPED), então um buraco no `seq` é frame perdido (`lost` no app).
+  O `START` zera o `seq`: com número de sessão (v2.1.0) o primeiro esperado é
+  o 1, e um primeiro `seq` 5 conta 4 perdidos. Depois de "Limpar" no meio da
+  medição, ou com o firmware v2.0.x, o primeiro `seq` não conta perda.
 - Vetores de referência, conferidos pelos testes dos dois lados:
   CRC de `"123456789"` = `0x29B1`; o texto `#ACK START` vira
   `04 02 02 0A 0D 23 41 43 4B 20 53 54 41 52 54 61 75 00`.

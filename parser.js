@@ -32,7 +32,7 @@ function handleFrame(f) {
   const mode = f.mode === 1 ? "motion" : "click";
   const seq  = f.seq;
   /* Cada seq do firmware gera exatamente um frame: um buraco é frame perdido. */
-  if (lastSeq && seq > lastSeq + 1) stCounters.lost += seq - lastSeq - 1;
+  if (lastSeq !== null && seq > lastSeq + 1) stCounters.lost += seq - lastSeq - 1;
   lastSeq = seq;
   switch (f.type) {
     case 0: {
