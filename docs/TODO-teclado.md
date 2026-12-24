@@ -1,6 +1,6 @@
 # TODO — Teclado: duração do pressionamento (hold)
 
-Status: planejamento fechado, implementação pendente.
+Status: planejamento fechado, implementação pendente (adiada). Contrato de dados reescrito para o protocolo v2 na revisão E6.
 
 ## Escopo
 
@@ -35,17 +35,30 @@ release  = t1_fall - t0_fall
 - O sample só é válido com as quatro bordas (`t0_rise`, `t0_fall`, `t1_rise`, `t1_fall`).
 - Se qualquer borda não chegar dentro do timeout, descartar como `TIMEOUT`.
 
-## Contrato de dados
+## Contrato de dados (protocolo v2)
 
-Frame novo de **40 bytes**, mantendo o magic `0xAA` e usando `type=4` para diferenciar do frame atual de 20 bytes.
+Desde o firmware v2.0.0 toda mensagem do Pico vai num pacote COBS + CRC16
+(`docs/protocol.md`, `firmware-rp2350/proto.c`). Não existe mais o magic `0xAA`
+nem frame sem delimitador: o hold é um **`kind` novo** no cabeçalho do pacote,
+e quem escolhe o tamanho do payload é o `kind`, não um byte do payload.
+
+```
+COBS( ver=2 | kind | len_lo | len_hi | payload[len] | crc_lo | crc_hi )  0x00
+
+kind  1 = frame de medição (len = 20)   2 = texto   3 = frame de hold (len = 40, novo)
+```
+
+Payload do **frame de hold** (`kind = 3`, 40 bytes, little-endian). Os 8
+primeiros bytes seguem o frame de 20 bytes, para o parser e o filtro de sessão
+tratarem os dois igual:
 
 ```
 offset  size  field
-0       1     magic 0xAA
-1       1     type 4 (KEY_HOLD)
-2       1     mode 2 (hold)
-3       1     flags        bit0 = release antes do T0
-4       4     seq          u32
+0       1     type         0=MEASURE 1=TIMEOUT 2=ORDER 3=DROPPED (mesmos valores)
+1       1     mode         2 = hold
+2       1     flags        bit0 = T1 caiu antes do T0 (release negativo)
+3       1     sessão       o <n> do #ACK START (filtro de sessão do app, B2)
+4       4     seq          u32, o mesmo contador dos frames de 20 bytes
 8       4     t0_rise      u32 (contagem PIO)
 12      4     t0_fall      u32
 16      4     t1_rise      u32
@@ -56,7 +69,16 @@ offset  size  field
 36      4     release_ns   i32 (pode ser negativo)
 ```
 
-O parser do app lê o `type` no offset 1 e escolhe o tamanho do frame (20 ou 40 bytes).
+- `PROTO_KIND_HOLD = 3` em `proto.h`; o tamanho máximo do payload (240) já
+  comporta os 40 bytes. O CRC e o COBS não mudam.
+- Um `seq` por evento, compartilhado com os outros frames: um buraco no `seq`
+  continua sendo frame perdido (`lost`), e TIMEOUT/ORDER/DROPPED em hold saem
+  como frame de hold com os campos de tempo que existirem (os outros em 0).
+- O app (`parser.js`) despacha pelo `kind`: `1` → `handleFrame`, `3` →
+  `handleHold`, `2` → texto. Pacote com `kind` desconhecido é descartado e
+  contado como `corrupt`, então um app antigo ignora o hold sem quebrar.
+- O anel core 1 → core 0 hoje tem slots de 20 bytes (`RING_N`). Para o hold:
+  slots de 40 bytes com o tamanho junto, ou um anel separado.
 
 ## Fase 1 — RP2350 + PIO
 
@@ -67,10 +89,10 @@ O parser do app lê o `type` no offset 1 e escolhe o tamanho do frame (20 ou 40 
 - [ ] Ler e intercalar as 4 FIFOs por timestamp, com comparação wrap-aware de 32 bits.
 - [ ] FSM: `T0 press → T1 rise → T1 fall + T0 fall`; aceitar as duas descidas em qualquer ordem e marcar `release_before_t0`.
 - [ ] Debounce do T0 nas duas bordas; reutilizar `holdoff_us` (preset de teclado com 5–10 ms).
-- [ ] Timeout de press/T0 release usando `timeout_us`; novo `hold_timeout_us` opcional (6º argumento do `CONF`, default ~5 s).
+- [ ] Timeout de press/T0 release usando `timeout_us`; novo `hold_timeout_us` opcional (8º argumento do `CONF`, depois de `rest_us` e `quiet_us`; default ~5 s).
 - [ ] Descartar como `TIMEOUT` se qualquer uma das quatro bordas não chegar.
 - [ ] Calcular `hold_t1`, `hold_t0`, `press` e `release`; tratar wrap e limite de ~57 s.
-- [ ] Emitir `type=4` de 40 bytes; ajustar ring/drain para frames de 20 e 40 bytes.
+- [ ] Emitir o frame de hold (`kind = 3`, 40 bytes) com `proto_pack`; ajustar ring/drain para frames de 20 e 40 bytes.
 - [ ] `STAT` passa a imprimir `mode=h` e os contadores de hold.
 - [ ] Validar no osciloscópio que as 4 SMs continuam em lockstep.
 
@@ -78,7 +100,7 @@ O parser do app lê o `type` no offset 1 e escolhe o tamanho do frame (20 ou 40 
 
 - [ ] Seletor “Dispositivo: mouse/teclado”, persistido em `localStorage`.
 - [ ] Modo “Key hold (T1_CLICK)” em teclado; esconder/ignorar motion.
-- [ ] Parser de frame variável (20/40 bytes) e novo `DATA.hold`.
+- [ ] Parser: despachar `kind = 3` para `handleHold` e novo `DATA.hold`; mesmo filtro de sessão e regra de `seq`.
 - [ ] Guardar `{seq, holdT1, holdT0, press, release, flags, timestamps}`.
 - [ ] Seletor de métrica para gráfico/estatísticas: `hold T1` (default), `hold T0`, `press`, `release`.
 - [ ] Gráfico de dispersão `seq × métrica` e histograma da métrica ativa.
@@ -93,14 +115,14 @@ O parser do app lê o `type` no offset 1 e escolhe o tamanho do frame (20 ou 40 
 - [ ] Eixo aditivo `hold` com 4 métricas: `hold_t1`, `hold_t0`, `press`, `release`.
 - [ ] `.txt`/`.md`: sumário por métrica; histograma e “piores samples” para `hold_t1`.
 - [ ] `.csv`: um bloco por métrica, mantendo `"sample","seq","latency_us|ms"`; unidade escolhida pela mediana de cada métrica.
-- [ ] `.json`: `axes.hold.metrics.*` com stats, display e readings; manter `schema@1` (aditivo) e incluir `device`.
+- [ ] `.json`: `axes.hold.metrics.*` com stats, display e readings; subir para `report@3` (o app continua lendo `report@1`/`@2`) e incluir `device`.
 - [ ] Metadados: `device=keyboard`, `mode=h`, `hold_timeout_us`.
 - [ ] Novas chaves i18n nos 10 idiomas e paridade no `tests/i18n.test.mjs`.
 - [ ] Exportar hold nos 4 formatos; mouse continua exportando click/motion como hoje.
 
 ## Fase 4 — Testes
 
-- [ ] Node: parser de frame de 40 bytes, 4 métricas, frames 20/40 misturados, i18n.
+- [ ] Node: pacote `kind = 3`, 4 métricas, frames de medição e de hold misturados no mesmo stream, `kind` desconhecido descartado, i18n.
 - [ ] Relatório: fixtures de hold para txt/md/csv/json, incluindo `release_ns` negativo.
 - [ ] App smoke: seleção de teclado, modo hold, injeção de frames e exportação.
 - [ ] Hardware: hold curto/longo, bounce, acorde, modificador, repetição, release + novo press, timeout, mouse sem regressão.
@@ -109,7 +131,7 @@ O parser do app lê o `type` no offset 1 e escolhe o tamanho do frame (20 ou 40 
 ## Fase 5 — Documentação
 
 - [ ] README: seção “Keyboard hold duration”, wiring do T0, o que é `hold_t1` vs `hold_t0`.
-- [ ] `docs/protocol.md`: `mode=h`, frame `type=4` de 40 bytes, 6º argumento do `CONF`, `STAT mode=h`.
+- [ ] `docs/protocol.md`: `mode=h`, pacote `kind = 3` (payload de 40 bytes), argumento novo do `CONF`, `STAT mode=h`.
 - [ ] Explicar que `press`/`release` são derivados e que `release` pode ser negativo.
 - [ ] Ressalvas: “qualquer tecla”; scan/debounce do teclado está dentro da medição; a resolução de 13 ns não é a resolução do hold; não mede polling rate; não distingue tecla.
 - [ ] Registrar que o firmware WCH não foi alterado e que teclados não suportados por ele continuam fora do escopo.
