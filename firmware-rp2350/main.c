@@ -67,7 +67,7 @@ static volatile bool     g_running;
    pelo core 1 quando executa o START. Cada frame leva o numero de quando foi
    criado; frames que ainda estavam no anel saem com o numero antigo. */
 static volatile uint8_t  g_sess_start;         /* escrito pelo core 0 antes do CMD_START */
-static uint8_t           sess_cur;             /* core 1: vai no f[3] */
+static volatile uint8_t  sess_cur;             /* core 1: vai no f[3]; o core 0 le no STAT */
 
 static uint32_t hz_sys;
 static pair_t   P;                             /* pareamento + contadores (measure.c) */
@@ -163,8 +163,10 @@ static void handle_cmds(uint32_t c) {
         g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
     }
     if (c & CMD_START) {
-        sess_cur = g_sess_start;
-        clear_stats(); update_timing(); hw_restart(true); g_running = true;
+        clear_stats();
+        __dmb();
+        sess_cur = g_sess_start;               /* depois de zerar: STAT com este numero ja vem zerado */
+        update_timing(); hw_restart(true); g_running = true;
     }
 }
 
@@ -204,7 +206,7 @@ static void usb_write(const void *p, int n) {
 }
 
 static void reply(const char *fmt, ...) {
-    char b[PROTO_MAX_PAYLOAD + 1];     /* o #STAT com tudo no maximo tem 216 */
+    char b[PROTO_MAX_PAYLOAD + 1];     /* o #STAT com tudo no maximo tem 225 */
     uint8_t pkt[PROTO_MAX_PACKET];
     va_list ap; va_start(ap, fmt);
     int n = vsnprintf(b, sizeof b, fmt, ap);
@@ -215,12 +217,14 @@ static void reply(const char *fmt, ...) {
 }
 
 static void send_stat(void) {
+    unsigned sess = sess_cur;                  /* antes dos contadores (ver handle_cmds) */
+    __dmb();
     reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu"
-          " stall_t0=%lu stall_t1=%lu hz=%lu",
+          " stall_t0=%lu stall_t1=%lu sess=%u hz=%lu",
           g_running, cfg.mode ? 'm' : 'c',
           (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
           (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
-          (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, (unsigned long)hz_sys);
+          (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, sess, (unsigned long)hz_sys);
 }
 
 static void handle_line(char *s) {

@@ -77,10 +77,14 @@ const STAT_COUNTERS = ["order", "stray", "bounce", ...LOSS_KEYS];
 function parseStat(t) {
   const re = /(\w+)=(\S+)/g;
   let m;
+  /* sess (v2.1.0): os contadores são da sessão que o core 1 já zerou. Um STAT de
+     outra sessão (antes de o START rodar no core 1) só atualiza o hz. */
+  const s = /\bsess=(\d+)/.exec(t);
+  const otherSess = s && rxSess !== null && Number(s[1]) !== rxSess;
   while ((m = re.exec(t)) !== null) {
     if (m[1] === "hz") devInfo.hz = Number(m[2]) || null;
     /* Com o START pendente, os contadores ainda são da medição anterior. */
-    else if (STAT_COUNTERS.includes(m[1]) && !rxAwaitStart) devInfo[m[1]] = Number(m[2]) || 0;
+    else if (STAT_COUNTERS.includes(m[1]) && !rxAwaitStart && !otherSess) devInfo[m[1]] = Number(m[2]) || 0;
   }
   /* Borda perdida no medidor: avisa uma vez por aumento, não a cada STAT. */
   const loss = devLoss(devInfo);

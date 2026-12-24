@@ -202,7 +202,7 @@ STOP / RESET                           ─▶ parado; pendente limpo
 ## Estatísticas expostas (`STAT`)
 
 ```
-#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> bounce=<n> fifo_full=<n> ring_ovf=<n> stall_t0=<n> stall_t1=<n> hz=<clk_sys>
+#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> bounce=<n> fifo_full=<n> ring_ovf=<n> stall_t0=<n> stall_t1=<n> sess=<n> hz=<clk_sys>
 ```
 
 | Campo | Significado |
@@ -216,6 +216,7 @@ STOP / RESET                           ─▶ parado; pendente limpo
 | `fifo_full` | vezes em que o FIFO do T0 estava cheio ao ser lido (bordas podem ter se perdido) |
 | `ring_ovf` | frames descartados porque o anel core 1 → core 0 (512 frames) estava cheio |
 | `stall_t0` / `stall_t1` | voltas do core 1 em que a SM do T0 / do T1 do eixo em teste perdeu ao menos uma borda: flag `RXSTALL` do `FDEBUG`, marcada quando o `push noblock` encontra o FIFO cheio (desde a v2.1.0) |
+| `sess` | número da sessão a que os contadores pertencem: o core 1 só o troca depois de zerá-los no `START`. O app ignora os contadores de um STAT de outra sessão (desde a v2.1.0) |
 | `hz` | relógio real do sistema (`clock_get_hz(clk_sys)`) |
 
 O app mostra `bounce` e as perdas no medidor, exporta todos esses contadores e
