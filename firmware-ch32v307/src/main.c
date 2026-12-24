@@ -15,6 +15,7 @@
 #include "usb_host_config.h"
 #include "hid_report_parser.h"
 #include "poll_sched.h"
+#include "click.h"
 #include "ch32v30x_usbfs_device.h"
 
 /******************************************************************************/
@@ -51,7 +52,14 @@ uint8_t          DevDesc_Buf[ 18 ];
 uint8_t          Com_Buf[ DEF_COM_BUF_LEN ];
 
 volatile uint8_t g_button_state = 0;
-volatile uint8_t g_click_armed = 0;
+volatile uint8_t g_click_armed = 0;      /* keyboard path only */
+
+/* Mouse click rule (click.c). The ISR owns g_click; the main loop only asks
+   for a reset (enumeration, or "BTN" from the PC), which the ISR applies at
+   its next mouse report, so the state never changes under its feet. */
+static click_t           g_click;
+static volatile uint32_t g_btn_mask        = CLICK_ANY;
+static volatile uint8_t  g_click_reset_req = 1;
 
 /* Generic HID reports can be bigger than the 8-byte boot format (Report ID +
    buttons + wheel + X/Y/z + vendors), so the polling buffer is 64 bytes. The
@@ -301,7 +309,7 @@ void TIM3_IRQHandler(void)
 
         if (frame_ok && Ctl.Interface[0].Type == DEC_MOUSE)
         {
-            int32_t buttons;
+            uint32_t buttons;   /* one bit per button */
             int32_t dx, dy;
 
             if (Ctl.Interface[0].LayoutAuto)
@@ -312,8 +320,8 @@ void TIM3_IRQHandler(void)
                 buttons = (Ctl.Interface[0].BtnValid &&
                            ((uint32_t)Ctl.Interface[0].BtnBitOff + Ctl.Interface[0].BtnBitCount)
                                <= ((uint32_t)len * 8u))
-                          ? (hid_bits(s_hid_buf, Ctl.Interface[0].BtnBitOff,
-                                      Ctl.Interface[0].BtnBitCount, 0) != 0)
+                          ? (uint32_t)hid_bits(s_hid_buf, Ctl.Interface[0].BtnBitOff,
+                                               Ctl.Interface[0].BtnBitCount, 0)
                           : 0;
                 dx = ((uint32_t)Ctl.Interface[0].XBitOff + Ctl.Interface[0].XBitSize)
                            <= ((uint32_t)len * 8u)
@@ -365,26 +373,20 @@ void TIM3_IRQHandler(void)
             }
 #endif
 
-            if (buttons == 0) g_click_armed = 1;
-            if (g_click_armed)
+            /* A button counts when it goes from released to pressed; a held or
+               stuck one does not hide the others (click.h). */
+            if (g_click_reset_req)
             {
-                if (buttons)
-                {
-                    if (!g_button_state)
-                        CLICK_OUT_HIGH();
-                    g_button_state = 1;
-                }
-                else
-                {
-                    if (g_button_state)
-                        CLICK_OUT_LOW();
-                    g_button_state = 0;
-                }
+                g_click_reset_req = 0;
+                click_reset(&g_click, g_btn_mask);
             }
-            else if (g_button_state)
             {
-                CLICK_OUT_LOW();
-                g_button_state = 0;
+                uint8_t lvl = click_update(&g_click, buttons);
+                if (lvl != g_button_state)
+                {
+                    if (lvl) CLICK_OUT_HIGH(); else CLICK_OUT_LOW();
+                    g_button_state = lvl;
+                }
             }
 
 #if HID_CDC_DIAG
@@ -699,6 +701,7 @@ RETRY:
     /* Interface goes live only now: the whole enumeration (EP0 control
        transfers) has finished, so the 8 kHz ISR starts polling the IN
        endpoint from a clean state on both first boot and re-enumeration. */
+    g_click_reset_req = 1;   /* buttons held now count only after a release */
     Ctl.InterfaceNum = 1;
 
     Dev.bStatus = ROOT_DEV_SUCCESS;
@@ -878,6 +881,42 @@ static void Poll_Check(void)
 }
 
 /******************************************************************************/
+/* Commands from the PC over the CDC, one per line. */
+static void Cmd_Handle(const char *line)
+{
+    uint32_t m;
+
+    if (click_parse_cmd(line, &m))
+    {
+        g_btn_mask = m;
+        g_click_reset_req = 1;      /* the ISR applies it at the next report */
+        if (m == CLICK_ANY)
+            printf("[btn] measuring any button (released -> pressed)\r\n");
+        else
+            printf("[btn] measuring button %u only\r\n", (unsigned)(__builtin_ctz(m) + 1));
+    }
+    else
+        printf("[cmd] unknown: %s (try: BTN any, BTN 1..8)\r\n", line);
+}
+
+static void Cmd_Poll(void)
+{
+    static char    line[24];
+    static uint8_t n = 0;
+    int ch;
+
+    while ((ch = CDC_ReadByte()) >= 0)
+    {
+        if (ch == '\r' || ch == '\n')
+        {
+            if (n) { line[n] = '\0'; Cmd_Handle(line); n = 0; }
+        }
+        else if (n < sizeof line - 1)
+            line[n++] = (char)ch;
+    }
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -954,9 +993,10 @@ int main(void)
             g_diag_burst = 0;
             g_diag_dirty = 1;
 #endif
-g_button_state = 0;
-                g_click_armed = 0;
-                CLICK_OUT_LOW();
+            g_button_state = 0;
+            g_click_armed = 0;
+            g_click_reset_req = 1;
+            CLICK_OUT_LOW();
 
             /* Stop motion timer and force its output LOW (idle) */
             TIM2->CTLR1 &= ~TIM_CEN;
@@ -997,6 +1037,7 @@ g_button_state = 0;
 
         LED_Status_Update();
         Poll_Check();
+        Cmd_Poll();
 
         Delay_Ms(10);
         CDC_Flush();

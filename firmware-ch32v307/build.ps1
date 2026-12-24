@@ -82,6 +82,7 @@ $C_SOURCES = @(
     "USB_Host\usb_host_hid.c",
     "src\hid_report_parser.c",
     "src\poll_sched.c",
+    "src\click.c",
     "USB_Device\ch32v30x_usbfs_device.c",
     "USB_Device\usb_desc.c",
     "src\main.c",

@@ -47,6 +47,12 @@ static volatile uint16_t s_cdc_tx_head = 0;
 static volatile uint16_t s_cdc_tx_tail = 0;
 static uint8_t s_cdc_tx_buf[ CDC_TX_BUF_SIZE ];
 
+/* CDC command RX ring (filled by the EP2 OUT interrupt, read by the main loop) */
+#define CDC_RX_BUF_SIZE  64
+static volatile uint8_t s_cdc_rx_head = 0;
+static volatile uint8_t s_cdc_rx_tail = 0;
+static uint8_t s_cdc_rx_buf[ CDC_RX_BUF_SIZE ];
+
 /******************************************************************************
  * Interrupt Service Routine Declaration
  ******************************************************************************/
@@ -313,6 +319,19 @@ void USBFS_IRQHandler( void )
                         break;
 
                     case USBFS_UIS_TOKEN_OUT | DEF_UEP2:
+                        if( intst & USBFS_UIS_TOG_OK )
+                        {
+                            /* Commands from the PC (e.g. "BTN 1"): only queued here;
+                               the main loop parses them. A full ring drops bytes. */
+                            uint16_t n = USBFSD->RX_LEN, k;
+                            for( k = 0; k < n && k < DEF_USBD_ENDP2_SIZE; k++ )
+                            {
+                                uint8_t next = (uint8_t)( ( s_cdc_rx_head + 1 ) % CDC_RX_BUF_SIZE );
+                                if( next == s_cdc_rx_tail ) break;
+                                s_cdc_rx_buf[ s_cdc_rx_head ] = USBFS_EP2_Buf[ k ];
+                                s_cdc_rx_head = next;
+                            }
+                        }
                         USBFSD->UEP2_RX_CTRL ^= USBFS_UEP_R_TOG;
                         USBFSD->UEP2_RX_CTRL = (USBFSD->UEP2_RX_CTRL & ~USBFS_UEP_R_RES_MASK) | USBFS_UEP_R_RES_ACK;
                         break;
@@ -616,6 +635,22 @@ uint8_t CDC_SendData(uint8_t *pbuf, uint16_t len)
         len = DEF_USBD_ENDP3_SIZE;
 
     return USBFS_Endp_DataUp( DEF_UEP3, pbuf, len, DEF_UEP_CPY_LOAD );
+}
+
+/*********************************************************************
+ * @fn      CDC_ReadByte
+ *
+ * @brief   Next byte received from the PC on the CDC OUT endpoint.
+ *
+ * @return  0..255, or -1 when nothing is waiting.
+ */
+int CDC_ReadByte(void)
+{
+    int c;
+    if( s_cdc_rx_tail == s_cdc_rx_head ) return -1;
+    c = s_cdc_rx_buf[ s_cdc_rx_tail ];
+    s_cdc_rx_tail = (uint8_t)( ( s_cdc_rx_tail + 1 ) % CDC_RX_BUF_SIZE );
+    return c;
 }
 
 /*********************************************************************

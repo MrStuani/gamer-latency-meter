@@ -42,6 +42,9 @@ jobs:
       - name: Cadência de polling do CH32 (gcc do runner)
         run: node tests/poll_sched.test.mjs
 
+      - name: Regra do clique do CH32 (gcc do runner)
+        run: node tests/click.test.mjs
+
       - name: Pareamento e CONF do RP2350 (gcc do runner)
         run: node tests/measure.test.mjs
 

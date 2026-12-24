@@ -292,6 +292,14 @@ boot. Build with `make POLL=8k` to poll every device at 8&nbsp;kHz as before.
 The boot log says which one is running: `[poll] locked to SOF ...`, or a warning
 if the SOF could not be used. **Not validated on a bench yet.**
 
+**Which button is measured.** By default any button that goes from released
+to pressed raises `PA0`, and `PA0` falls when that button is released: a
+button that is stuck or held no longer hides a click on another one once it
+is let go (a button pressed while `PA0` is already high cannot make a new
+edge, so it is not measured). To measure one button only, type on the CH32's
+CDC port `BTN 1` … `BTN 8`; `BTN any` goes back to the default. The answer is
+`[btn] measuring ...`. The choice lasts until the CH32 is reset.
+
 > **Which chip exactly?** The firmware targets the **CH32V30x_D8C** line at
 > **144&nbsp;MHz** (`SYSCLK_FREQ_144MHz_HSE` in `src/system_ch32v30x.c`; the
 > boot log prints the real value as `Clk:`) — the same EVT support chain,
