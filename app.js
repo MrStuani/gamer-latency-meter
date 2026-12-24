@@ -87,7 +87,13 @@ async function openSession() {
   archiveSession();
   clearData();
   sessionCfg = deviceCfg;
-  await command("START", "START");
+  rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior */
+  let ack;
+  try { ack = await command("START", "START"); }
+  catch (e) { stopClock(); throw e; } /* START sem ACK: a medição não começou */
+  const n = /^#ACK START (\d+)/.exec(ack);
+  rxSess = n && Number(n[1]) > 0 ? Number(n[1]) : null;
+  rxOpen = true;
   startedAt = Date.now();
   elapsedFinal = 0;
   running = true;

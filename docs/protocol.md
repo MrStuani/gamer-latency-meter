@@ -71,7 +71,8 @@ CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
     rest_us e quiet_us são opcionais (desde a v1.1.0): sem eles valem os
     defaults. O #ACK CONF sempre ecoa os 7 campos; a v1.0.1 ecoava 5.
 
-START          (zera os contadores, rearma as SMs e inicia a medição)
+START          (zera os contadores, rearma as SMs e inicia a medição;
+                responde #ACK START <n>, o número da sessão, desde a v2.1.0)
 STOP           (desliga as SMs e descarta o T0 pendente)
 STAT           (status/contadores em texto, prefixo '#')
 VERSION        (versão do firmware)
@@ -125,7 +126,7 @@ offset tamanho campo
 0      1      type   0=MEASURE 1=TIMEOUT 2=ORDER 3=DROPPED
 1      1      mode   0=click  1=motion
 2      1      flags  (reservado, 0)
-3      1      reservado (0)
+3      1      sessão (u8: o <n> do #ACK START; 0 no firmware v2.0.x)
 4      4      seq    (u32, sequencial da medição)
 8      4      t0_ts  (u32, contador PIO do T0)
 12     4      t1_ts  (u32, contador PIO do T1 ativo)
@@ -143,6 +144,15 @@ offset tamanho campo
   descartado e o novo passa a ser o pendente. Sinal de eventos muito rápidos.
 
 Um T1 do eixo ativo sem T0 pendente não gera frame: só incrementa `stray`.
+
+**Número da sessão** (desde a v2.1.0): cada `START` recebe um número de 1 a
+255 (depois de 255 volta a 1; o 0 fica para "sem número"). Quem decide é o
+core 0, ao responder `#ACK START <n>`; o core 1 o copia quando executa o
+`START`, e cada frame leva o número de quando foi criado. Frames que ainda
+estavam no anel (512) saem com o número anterior. O app limpa a sessão antes
+de enviar o `START`, descarta todo frame até o ACK e, depois dele, os de outro
+número. Com o firmware v2.0.x (`#ACK START` sem número, byte 3 sempre 0) o app
+aceita qualquer frame depois do ACK.
 
 ## Comportamento do par (neutraliza crosstalk)
 

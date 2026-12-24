@@ -14,6 +14,11 @@ let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0 });
 let stCounters = emptyCounters();
 let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/limpar)
+/* Quais frames entram (B2/B3). rxOpen fecha entre a limpeza do START e o ACK.
+   rxSess é o número da sessão (byte 3 do frame) que o #ACK START informou;
+   null = firmware v2.0.x, que manda sempre 0: aceita qualquer frame. */
+let rxOpen = true;
+let rxSess = null;
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório

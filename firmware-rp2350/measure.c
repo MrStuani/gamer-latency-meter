@@ -58,6 +58,8 @@ void pair_clear_stats(pair_t *p) {
     p->seq = p->ok = p->to = p->drop = p->order = p->stray = p->bounce = 0;
 }
 
+uint8_t session_next(uint8_t s) { return s == 255 ? 1 : (uint8_t)(s + 1); }
+
 /* Repouso: o PIO so entrega bordas ativas, entao o core 1 le o nivel do pino
    a cada volta (pair_poll). O token e concedido depois de rest_us seguidos em
    repouso e consumido pelo T0 aceito. Toda borda ativa reinicia a contagem,

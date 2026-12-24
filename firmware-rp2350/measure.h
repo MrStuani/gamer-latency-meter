@@ -70,6 +70,10 @@ void pair_config(pair_t *p, const cfg_t *c, uint32_t hz_sys);
 void pair_restart(pair_t *p);       /* SMs rearmadas: esquece o pendente e o ultimo T0 */
 void pair_stop(pair_t *p);          /* descarta o pendente */
 void pair_clear_stats(pair_t *p);
+
+/* Numero de sessao gravado no f[3] de cada frame. Vai de 1 a 255 e pula o 0,
+   que e o valor do firmware v2.0.x e, para o app, "frame sem numero". */
+uint8_t session_next(uint8_t s);
 void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
 void pair_t1(pair_t *p, uint32_t t);
 /* Chamar a cada volta do core 1, DEPOIS de drenar os FIFOs, com o nivel atual

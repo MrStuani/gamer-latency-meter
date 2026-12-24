@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v2.0.1
+ * medidor-rp2350 v2.1.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (parser.js / serial.js).
  *
  * Pinos (troque nos #defines):
@@ -40,7 +40,7 @@
 #include "measure.h"
 #include "proto.h"
 
-#define FW_VERSION      "medidor-rp2350 v2.0.1"
+#define FW_VERSION      "medidor-rp2350 v2.1.0"
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
@@ -63,6 +63,11 @@ static cfg_t cfg = CFG_DEFAULT_INIT;
 static cfg_t cfg_new;                          /* escrito pelo core 0 */
 static volatile uint32_t g_cmd;
 static volatile bool     g_running;
+/* Numero da sessao: decidido so pelo core 0, no START (sai no ACK), e copiado
+   pelo core 1 quando executa o START. Cada frame leva o numero de quando foi
+   criado; frames que ainda estavam no anel saem com o numero antigo. */
+static volatile uint8_t  g_sess_start;         /* escrito pelo core 0 antes do CMD_START */
+static uint8_t           sess_cur;             /* core 1: vai no f[3] */
 
 static uint32_t hz_sys;
 static pair_t   P;                             /* pareamento + contadores (measure.c) */
@@ -77,7 +82,7 @@ static void frame_put(uint8_t type, uint8_t mode, uint32_t seq, uint32_t t0, uin
     uint32_t w = ring_wr;
     if (w - ring_rd >= RING_N) { st_ring_ovf++; return; }
     uint8_t *f = ring[w % RING_N];
-    f[0] = type; f[1] = mode; f[2] = 0; f[3] = 0;
+    f[0] = type; f[1] = mode; f[2] = 0; f[3] = sess_cur;
     memcpy(f + 4,  &seq, 4);
     memcpy(f + 8,  &t0,  4);
     memcpy(f + 12, &t1,  4);
@@ -151,6 +156,7 @@ static void handle_cmds(uint32_t c) {
         g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
     }
     if (c & CMD_START) {
+        sess_cur = g_sess_start;
         clear_stats(); update_timing(); hw_restart(true); g_running = true;
     }
 }
@@ -205,7 +211,13 @@ static void send_stat(void) {
 static void handle_line(char *s) {
     if (!strcmp(s, "VERSION"))      reply("#VER " FW_VERSION);
     else if (!strcmp(s, "STAT"))    send_stat();
-    else if (!strcmp(s, "START"))   { __atomic_fetch_or(&g_cmd, CMD_START, __ATOMIC_RELEASE); reply("#ACK START"); }
+    else if (!strcmp(s, "START")) {
+        static uint8_t last;                    /* so o core 0 conta */
+        last = session_next(last);
+        g_sess_start = last;                    /* antes do CMD_START (release) */
+        __atomic_fetch_or(&g_cmd, CMD_START, __ATOMIC_RELEASE);
+        reply("#ACK START %u", last);
+    }
     else if (!strcmp(s, "STOP"))    { __atomic_fetch_or(&g_cmd, CMD_STOP,  __ATOMIC_RELEASE); reply("#ACK STOP"); }
     else if (!strcmp(s, "RESET"))   { __atomic_fetch_or(&g_cmd, CMD_RESET, __ATOMIC_RELEASE); reply("#ACK RESET"); }
     else if (!strncmp(s, "CONF ", 5)) {

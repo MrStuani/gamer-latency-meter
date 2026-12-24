@@ -229,12 +229,22 @@ static void test_volta_do_contador(void) {
     CHECK("holdoff continua valendo", nf == 1 && !P.pend, "frames=%d", nf);
 }
 
+/* Numero de sessao (f[3] do frame): o core 0 decide no START, u8 sem o 0, que
+   e o que o firmware v2.0.x manda e o app le como "sem numero". */
+static void test_session_next(void) {
+    CHECK("sessao 0 -> 1", session_next(0) == 1, "%u", session_next(0));
+    CHECK("sessao 1 -> 2", session_next(1) == 2, "%u", session_next(1));
+    CHECK("sessao 254 -> 255", session_next(254) == 255, "%u", session_next(254));
+    CHECK("sessao 255 pula o 0", session_next(255) == 1, "%u", session_next(255));
+}
+
 int main(void) {
     test_conf();
     test_pairing();
     test_rest();
     test_quiet();
     test_volta_do_contador();
+    test_session_next();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);
     return fail ? 1 : 0;
 }

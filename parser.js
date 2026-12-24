@@ -20,9 +20,15 @@ let oldFwWarned = false;   // o aviso de firmware antigo sai uma vez por conexã
 function resetParser() {
   rxBuf = new Uint8Array(0);
   oldFwWarned = false;
+  rxOpen = true; rxSess = null;
 }
 
+/* Frame de outra sessão (ainda no anel do Pico) ou fora da medição: não é
+   amostra nem perda desta sessão. */
+const frameWanted = (f) => rxOpen && (rxSess === null || f.sess === rxSess);
+
 function handleFrame(f) {
+  if (!frameWanted(f)) return;
   const mode = f.mode === 1 ? "motion" : "click";
   const seq  = f.seq;
   /* Cada seq do firmware gera exatamente um frame: um buraco é frame perdido. */
@@ -113,7 +119,7 @@ function handlePacket(enc) {
   if (p[1] === KIND_TEXT) { handleText(decodeText(body)); return; }
   if (p[1] !== KIND_FRAME || len !== FRAME_LEN) { stCounters.corrupt++; return; }
   const dv = new DataView(body.buffer, body.byteOffset, FRAME_LEN);
-  handleFrame({ type: body[0], mode: body[1], seq: dv.getUint32(4, true), t0: dv.getUint32(8, true),
+  handleFrame({ type: body[0], mode: body[1], sess: body[3], seq: dv.getUint32(4, true), t0: dv.getUint32(8, true),
                 t1: dv.getUint32(12, true), lat: dv.getUint32(16, true) });
 }
 
