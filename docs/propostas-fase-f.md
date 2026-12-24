@@ -83,6 +83,12 @@ diodo é obrigatório). Batidas repetidas podem descolar a fita.
 
 ## F3. Detalhes do movimento pela UART do CH32
 
+> **Implementado** (CH32 v1.2.0, medidor v2.3.0, app com `report@3`). O que
+> mudou em relação a esta proposta: os 2 bytes reservados levam os
+> contadores de bordas de PA0 e PA1, e o pacote é ligado à borda por eles (com
+> um alinhamento por tempo no começo de cada medição), não pela ordem.
+> Detalhes em `docs/protocol.md`. Falta validar na bancada (item 10).
+
 **Problema.** O Pico só vê bordas: sabe *quando* o CH32 viu um report, não *o
 quê* (dx, dy, botões). Sem isso não dá para separar "movimento pequeno" de
 "movimento grande", nem conferir qual botão gerou o clique.

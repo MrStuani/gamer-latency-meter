@@ -8,13 +8,14 @@
 /* Amostras guardadas por eixo em cada sessão. Passando disso as novas não
    entram e são contadas (cut_click/cut_motion): o relatório e a tela avisam. */
 const MAX_SAMPLES = 100000;
-const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat}
+const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat} + {dx, dy, btn} com detalhe (F3)
 
 let running = false;
 let startedAt = 0;
 let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 /* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
-const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0 });
+/* detail = amostras que receberam o pacote de detalhes do CH32 (F3) */
+const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0, detail: 0 });
 let stCounters = emptyCounters();
 /* Último seq recebido. null = desconhecido (depois de "Limpar", ou firmware
    sem número de sessão); 0 = START com número confirmado: o próximo é o 1. */
@@ -47,8 +48,11 @@ function rxOnReply(t) {
     if (cfg && !sameCfg(cfg, sessionCfg)) rxOpen = false;
   }
 }
+/* #DET (F3): detalhes do report vindos do CH32 pela UART do medidor. */
+const DET_KEYS = ["ok", "lost", "bad", "gap"];
+const emptyDet = () => ({ det_on: 0, det_ok: 0, det_lost: 0, det_bad: 0, det_gap: 0 });
 let devInfo = { ver: null, hz: null, order: 0, stray: 0, bounce: 0,
-                fifo_full: 0, ring_ovf: 0, stall_t0: 0, stall_t1: 0 };
+                fifo_full: 0, ring_ovf: 0, stall_t0: 0, stall_t1: 0, ...emptyDet() };
 /* Contadores do #STAT que indicam borda perdida no medidor (protocol.md). */
 const LOSS_KEYS = ["fifo_full", "ring_ovf", "stall_t0", "stall_t1"];
 const devLoss = (d) => LOSS_KEYS.reduce((n, k) => n + (d[k] || 0), 0);
@@ -197,6 +201,33 @@ function sortedLat(arr) {
   return s;
 }
 
+/* ============================ filtro de movimento (F3) ============================ */
+/* Só o eixo de movimento, pelo tamanho do report: max(|dx|, |dy|) em contagens
+   do mouse. Com o filtro, entram só as amostras com detalhe dentro da faixa
+   (Report.inFilter). null = sem filtro. É da tela e dos relatórios; as
+   leituras do JSON continuam todas, para importar de volta. */
+let motionFilter = null;   // { min, max }, cada um número ou null
+function setMotionFilter(min, max) {
+  const n = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Math.max(0, Math.round(Number(v))));
+  min = n(min); max = n(max);
+  motionFilter = min === null && max === null ? null : { min, max };
+}
+
+/* Detalhe chega depois da amostra (mesmo tamanho do array): esta versão entra
+   na chave do cache do filtro. */
+let detailVersion = 0;
+const viewCache = new WeakMap();
+function viewSamples(data, axis) {
+  const arr = data[axis];
+  if (axis !== "motion" || !motionFilter) return arr;
+  const key = motionFilter.min + ":" + motionFilter.max + ":" + detailVersion;
+  const n = arr.length, c = viewCache.get(arr);
+  if (c && c.key === key && c.n === n && c.first === arr[0] && c.last === arr[n - 1]) return c.v;
+  const v = arr.filter((r) => Report.inFilter(r, motionFilter));
+  viewCache.set(arr, { key, n, first: arr[0], last: arr[n - 1], v });
+  return v;
+}
+
 /* ============================ estatísticas ============================ */
 /* Estatística da tela, com cache: ordenar 100 mil amostras a cada redesenho
    trava a página. Os arrays de amostras só crescem (push) ou são esvaziados,
@@ -246,6 +277,7 @@ function clearData() {
   lastSeq = null;
   devInfo.order = 0; devInfo.stray = 0; devInfo.bounce = 0;
   for (const k of LOSS_KEYS) devInfo[k] = 0;
+  Object.assign(devInfo, emptyDet());
   lossLogged = 0;
 }
 
@@ -262,7 +294,8 @@ function reportContext() {
     elapsedMs: elapsedNow(),
     startedAt,
     sessionName: sessionName(currentSession),
-    meta: currentSession.meta
+    meta: currentSession.meta,
+    filter: motionFilter
   };
 }
 
@@ -270,7 +303,7 @@ function reportContext() {
 /* Uma sessão sai como um relatório JSON comum (report@2); todas, num pacote
    sessions@1 com a lista de relatórios. Importar lê os dois e o report@1. */
 const SESS_SCHEMA = "gamer-latency-meter/sessions@1";
-const REPORT_SCHEMAS = ["gamer-latency-meter/report@1", "gamer-latency-meter/report@2"];
+const REPORT_SCHEMAS = ["gamer-latency-meter/report@1", "gamer-latency-meter/report@2", "gamer-latency-meter/report@3"];
 const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 function sessionContext(s) {
@@ -311,7 +344,14 @@ function readingsFrom(ax) {
   return ax.readings.map((r) => {
     if (!r || !isU32(r.seq) || typeof r.latency_ns !== "number" || !Number.isFinite(r.latency_ns) ||
         r.latency_ns < 0 || r.latency_ns > 1e10) throw new Error("readings");
-    return { seq: r.seq, t0: null, t1: null, lat: r.latency_ns };
+    const out = { seq: r.seq, t0: null, t1: null, lat: r.latency_ns };
+    /* F3 (report@3): detalhe do report, opcional, os três juntos */
+    if (r.dx !== undefined || r.dy !== undefined || r.buttons !== undefined) {
+      const i16 = (v) => Number.isInteger(v) && v >= -32768 && v <= 32767;
+      if (!i16(r.dx) || !i16(r.dy) || !Number.isInteger(r.buttons) || r.buttons < 0 || r.buttons > 255) throw new Error("readings.detail");
+      out.dx = r.dx; out.dy = r.dy; out.btn = r.buttons;
+    }
+    return out;
   });
 }
 
@@ -331,6 +371,9 @@ function sessionFromReport(j) {
                   hz: isU32(j.clock_hz) ? j.clock_hz : null,
                   order: num(k.order), stray: num(k.stray), bounce: num(k.bounce) };
     for (const key of LOSS_KEYS) dev[key] = num(k[key]);
+    Object.assign(dev, emptyDet());
+    for (const key of DET_KEYS) dev["det_" + key] = num(k["detail_" + key]);
+    dev.det_on = dev.det_ok || dev.det_lost ? 1 : 0;
     const meta = emptyMeta();
     for (const key of Report.META_KEYS) meta[key] = Report.metaClean(j.meta && j.meta[key]);
     const started = typeof j.started_at === "string" ? Date.parse(j.started_at) : NaN;

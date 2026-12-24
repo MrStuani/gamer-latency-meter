@@ -2,12 +2,13 @@
    firmware-rp2350/proto.h). Script clássico (sem módulos ES).
 
    Cada mensagem chega como COBS(ver | kind | len | payload | crc16) 0x00:
-   kind 1 = frame de medição (20 bytes), kind 2 = linha de texto "#...".
+   kind 1 = frame de medição (20 bytes), kind 2 = linha de texto "#...",
+   kind 4 = detalhes do report de uma amostra (16 bytes, F3).
    Um byte perdido invalida só o pacote em que caiu; o próximo 0x00 realinha. */
 
 "use strict";
 
-const PROTO_VERSION = 2, KIND_FRAME = 1, KIND_TEXT = 2, FRAME_LEN = 20;
+const PROTO_VERSION = 2, KIND_FRAME = 1, KIND_TEXT = 2, KIND_DETAIL = 4, FRAME_LEN = 20, DETAIL_LEN = 16;
 const RX_MAX = 128 * 1024;  // sem 0x00 por tanto tempo: não é o protocolo v2
 
 let rxBuf = new Uint8Array(0);
@@ -49,6 +50,23 @@ function handleFrame(f) {
   }
 }
 
+/* F3: dx, dy e botões do report que gerou a borda T1 de uma amostra. Chega
+   logo depois do frame dela: procura do fim para o começo, num trecho curto. */
+const DETAIL_SEARCH = 512;
+function handleDetail(d) {
+  if (!frameWanted(d)) return;
+  for (const axis of ["motion", "click"]) {
+    const arr = DATA[axis];
+    for (let i = arr.length - 1; i >= 0 && i >= arr.length - DETAIL_SEARCH; i--) {
+      if (arr[i].seq !== d.seq) continue;
+      if (arr[i].dx === undefined) stCounters.detail++;
+      arr[i].dx = d.dx; arr[i].dy = d.dy; arr[i].btn = d.btn;
+      detailVersion++;
+      return;
+    }
+  }
+}
+
 function decodeText(chunk) {
   try { return new TextDecoder().decode(chunk).trim(); }
   catch { return ""; }
@@ -63,6 +81,7 @@ function handleText(t) {
     if (logNextStat) { logNextStat = false; log.m(t); }
     return;
   }
+  if (t.startsWith("#DET ")) { parseDet(t); return; }
   if (t.startsWith("#SELFTEST")) {
     log.m(t);
     selftestResult(t);
@@ -98,6 +117,16 @@ function parseStat(t) {
     lossLogged = loss;
     log.e(I18N.t("rep.lossAlert") + " (" + LOSS_KEYS.map((k) => k + "=" + devInfo[k]).join(" ") + ")");
   }
+}
+
+/* "#DET on=1 ok=.. lost=.. bad=.. gap=.. sess=n": mesma regra de sessão do STAT. */
+function parseDet(t) {
+  const kv = {};
+  for (const m of t.matchAll(/(\w+)=(\d+)/g)) kv[m[1]] = Number(m[2]);
+  if (kv.sess !== undefined && rxSess !== null && kv.sess !== rxSess) return;
+  if (rxAwaitStart) return;
+  devInfo.det_on = kv.on ? 1 : 0;
+  for (const k of DET_KEYS) devInfo["det_" + k] = kv[k] || 0;
 }
 
 /* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF), o mesmo de proto.c. */
@@ -137,6 +166,12 @@ function handlePacket(enc) {
   }
   const body = p.subarray(4, 4 + len);
   if (p[1] === KIND_TEXT) { handleText(decodeText(body)); return; }
+  if (p[1] === KIND_DETAIL && len === DETAIL_LEN) {
+    const dv = new DataView(body.buffer, body.byteOffset, DETAIL_LEN);
+    handleDetail({ sess: body[0], flags: body[1], btn: body[2], seq: dv.getUint32(4, true),
+                   dx: dv.getInt16(8, true), dy: dv.getInt16(10, true) });
+    return;
+  }
   if (p[1] !== KIND_FRAME || len !== FRAME_LEN) { stCounters.corrupt++; return; }
   const dv = new DataView(body.buffer, body.byteOffset, FRAME_LEN);
   handleFrame({ type: body[0], mode: body[1], sess: body[3], seq: dv.getUint32(4, true), t0: dv.getUint32(8, true),

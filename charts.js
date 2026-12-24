@@ -46,7 +46,7 @@ function drawScatter() {
   const W = cvs.width, H = cvs.height;
   ctx.clearRect(0, 0, W, H);
 
-  const arr = DATA[currentMode()];
+  const arr = viewSamples(DATA, currentMode());
   const n = arr.length;
   if (!n) return;
 
@@ -95,7 +95,7 @@ function drawHistogram() {
   const W = cvs.width, H = cvs.height;
   ctx.clearRect(0, 0, W, H);
 
-  const arr = DATA[currentMode()].slice(-256);
+  const arr = viewSamples(DATA, currentMode()).slice(-256);
   const n = arr.length;
   if (!n) return;
   let min = Infinity, max = -Infinity;

@@ -282,7 +282,17 @@
         <div class="stat"><span class="k" data-i18n="stat.seq">total sequence</span><span class="v" id="st-seq">0</span></div>
         <div class="stat"><span class="k" data-i18n="stat.timouts">timeouts / drops</span><span class="v" id="st-timouts">0 / 0</span></div>
         <div class="stat"><span class="k" data-i18n="stat.devLoss">bounce / meter losses</span><span class="v" id="st-devloss">0 / 0</span></div>
+        <div class="stat"><span class="k" data-i18n="stat.detail">report detail ok / lost</span><span class="v" id="st-detail">—</span></div>
       </div>
+      <div class="grid">
+        <label><span data-i18n="flt.min">Motion filter: min |d| (counts)</span>
+          <input id="flt-min" type="number" min="0" max="32767" step="1" value="" />
+        </label>
+        <label><span data-i18n="flt.max">Motion filter: max |d| (counts)</span>
+          <input id="flt-max" type="number" min="0" max="32767" step="1" value="" />
+        </label>
+      </div>
+      <p class="note" data-i18n="flt.hint">Needs the CH32 detail wire (PB10 → GP5). Only motion samples with report detail and max(|dx|, |dy|) in the range enter the statistics, the charts and the reports. Empty = no limit.</p>
       <p id="data-warn" class="warn hidden" role="alert"></p>
     </section>
 

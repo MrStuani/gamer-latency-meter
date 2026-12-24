@@ -204,6 +204,7 @@ request (GitHub Actions, `.github/workflows/ci.yml`).
 | `GP2` (pin 4) | `T0` — physical action (switch / photodiode+comparator) | your ground truth |
 | `GP3` (pin 5) | `T1_CLICK` — click level from CH32V307 `PA0` | translator |
 | `GP4` (pin 6) | `T1_MOTION` — motion pulse from CH32V307 `PA1` (TIM2 one-shot) | translator |
+| `GP5` (pin 7) | report detail, UART 3&nbsp;Mbps from CH32V307 `PB10` (optional) | translator |
 | GND (pin 3 or 8) | common ground | both boards |
 
 Signals are **3.3&nbsp;V** — never apply 5&nbsp;V to the pins. The in-app pinout
@@ -229,6 +230,19 @@ self-test `GP6`/`GP7` are inputs, so the jumpers can stay. The result (pass,
 or the reason and where to look) goes to the event log. It covers the clock,
 the PIO, the input synchronizer and the pairing; not the CH32 nor the physical
 T0. Compiles and passes the PC tests; not yet validated on hardware.
+
+### Report detail: dx, dy and buttons (CH32 v1.2.0+, meter v2.3.0+)
+
+With one more wire, CH32V307 `PB10` → Pico `GP5` (short, next to a GND wire),
+the translator sends one 16-byte packet per mouse report over USART3 at
+3&nbsp;Mbps (DMA, about 1&nbsp;µs of the poll ISR). The meter ties each packet to the
+T1 edge it belongs to and passes dx, dy and the buttons to the app, which
+stores them with the sample, exports them (CSV columns, JSON `report@3`) and
+can filter the motion statistics by report size (max(|dx|, |dy|)). The
+latency is still the PA0/PA1 edge: the packet carries content only, and a
+lost packet costs the detail, never the sample. Without the wire everything
+works as before. Compiles and passes the PC tests; not yet validated on
+hardware.
 
 ### Measuring the motion axis (T1_MOTION)
 

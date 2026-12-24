@@ -10,6 +10,9 @@
  *   PA4 — status LED (off = not enumerated, blink = real USB IN errors,
  *         solid = polling healthy; a NAK from an idle mouse is not an error)
  *   PA5 — click LED, bit-exact copy of PA0 in the same atomic write
+ *   PB10 — USART3 TX, 3 Mbps: one 16-byte detail packet per mouse report
+ *          (dx, dy, buttons; detail_pkt.h) to the meter's GP5. Content only:
+ *          the edges on PA0/PA1 stay the timing reference.
  */
 
 #include "usb_host_config.h"
@@ -17,6 +20,7 @@
 #include "hid_report_parser.h"
 #include "poll_sched.h"
 #include "click.h"
+#include "detail_pkt.h"
 #include "ch32v30x_usbfs_device.h"
 
 /******************************************************************************/
@@ -35,7 +39,13 @@
 #define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
 #define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
-#define FW_VERSION "ch32v307-usbhid-latency v1.1.0"
+#define FW_VERSION "ch32v307-usbhid-latency v1.2.0"
+
+/* 1 = send the report detail packet on USART3/PB10 (default). */
+#ifndef DETAIL_UART
+#define DETAIL_UART 1
+#endif
+#define DETAIL_BAUD 3000000u
 
 /* 1 = poll at the endpoint's bInterval, like a PC (default).
    0 = poll every device at 8 kHz, as this firmware did before. */
@@ -126,6 +136,14 @@ static volatile uint8_t g_det_print     = 0;   /* report id to announce, 0 = non
 /* Which ticks poll, and the TIM3 tick count (8 kHz) used as a clock. */
 static poll_sched_t      g_sched  = { 1, 0 };
 static volatile uint32_t g_ticks  = 0;
+
+#if DETAIL_UART
+/* Report detail (detail_pkt.h). The ISR owns all of these. The DMA reads
+   s_det_buf; the ISR only rewrites it once the DMA has sent all 16 bytes. */
+static uint8_t           s_det_buf[DETAIL_PKT_LEN];
+static uint8_t           g_det_seq, g_det_clk, g_det_mot;
+static volatile uint32_t g_det_drop;          /* DMA still busy: packet skipped */
+#endif
 static uint8_t           g_locked = 0;   /* poll phase locked to the SOF */
 
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
@@ -155,6 +173,58 @@ static void GPIO_Init_All(void)
     GPIO_Init(GPIOA, &GPIO_InitStructure);
     GPIO_ResetBits(GPIOA, PIN_MOTION);
 }
+
+/******************************************************************************/
+/* USART3 TX on PB10, 3 Mbps (PCLK1 72 MHz / 16 / 1.5), fed by DMA1 channel 2.
+   TX only: the meter never answers. 16 bytes take 53 us, under the 125 us
+   poll period. */
+#if DETAIL_UART
+static void Detail_Uart_Init(void)
+{
+    GPIO_InitTypeDef  g = {0};
+    USART_InitTypeDef u = {0};
+
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART3, ENABLE);
+    RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
+
+    g.GPIO_Pin   = GPIO_Pin_10;
+    g.GPIO_Mode  = GPIO_Mode_AF_PP;
+    g.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_Init(GPIOB, &g);
+
+    u.USART_BaudRate            = DETAIL_BAUD;
+    u.USART_WordLength          = USART_WordLength_8b;
+    u.USART_StopBits            = USART_StopBits_1;
+    u.USART_Parity              = USART_Parity_No;
+    u.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
+    u.USART_Mode                = USART_Mode_Tx;
+    USART_Init(USART3, &u);
+    USART_DMACmd(USART3, USART_DMAReq_Tx, ENABLE);
+    USART_Cmd(USART3, ENABLE);
+
+    /* memory -> peripheral, 8 bit, memory increment, normal mode, high priority */
+    DMA1_Channel2->CFGR  = 0;
+    DMA1_Channel2->PADDR = (uint32_t)&USART3->DATAR;
+    DMA1_Channel2->MADDR = (uint32_t)s_det_buf;
+    DMA1_Channel2->CNTR  = 0;
+    DMA1_Channel2->CFGR  = DMA_CFGR1_DIR | DMA_CFGR1_MINC | DMA_CFGR1_PL_1;
+}
+
+/* From the poll ISR: pack and start the DMA, never wait. A packet that finds
+   the DMA busy is skipped; its seq is used anyway so the meter sees the gap. */
+static inline void Detail_Send(int32_t dx, int32_t dy, uint32_t buttons, uint8_t flags)
+{
+    if (flags & DETAIL_F_CLICK)  g_det_clk++;
+    if (flags & DETAIL_F_MOTION) g_det_mot++;
+    uint8_t seq = g_det_seq++;
+    if (DMA1_Channel2->CNTR != 0) { g_det_drop++; return; }
+    DMA1_Channel2->CFGR &= ~DMA_CFGR1_EN;
+    detail_pack(s_det_buf, seq, g_ticks * 125u, dx, dy, buttons, flags, g_det_clk, g_det_mot);
+    DMA1_Channel2->CNTR = DETAIL_PKT_LEN;
+    DMA1_Channel2->CFGR |= DMA_CFGR1_EN;
+}
+#endif
 
 /******************************************************************************/
 /* TIM2 PWM One-Shot — Motion pulse 100% hardware
@@ -391,12 +461,14 @@ void TIM3_IRQHandler(void)
                 g_click_reset_req = 0;
                 click_reset(&g_click, g_btn_mask);
             }
+            uint8_t det_flags = Ctl.Interface[0].LayoutAuto ? 0 : DETAIL_F_GUESSED;
             {
                 uint8_t lvl = click_update(&g_click, buttons);
                 if (lvl != g_button_state)
                 {
                     if (lvl) CLICK_OUT_HIGH(); else CLICK_OUT_LOW();
                     g_button_state = lvl;
+                    if (lvl) det_flags |= DETAIL_F_CLICK;
                 }
             }
 
@@ -423,8 +495,14 @@ void TIM3_IRQHandler(void)
                     TIM2->CNT = 0;
                     TIM2->SWEVGR |= TIM_UG;
                     TIM2->CTLR1 |= TIM_CEN;
+                    det_flags |= DETAIL_F_MOTION;
                 }
             }
+
+#if DETAIL_UART
+            /* After both edges: the packet costs about 1 us and never delays them. */
+            Detail_Send(dx, dy, buttons, det_flags);
+#endif
         }
         else if (frame_ok && Ctl.Interface[0].Type == DEC_KEY)
         {
@@ -994,6 +1072,11 @@ int main(void)
     printf("Clk: %lu MHz, poll mode: %s\r\n",
            (unsigned long)(SystemCoreClock / 1000000), POLL_MODE_NAME);
     printf("Period and SOF lock: see the [poll] line after enumeration\r\n");
+#if DETAIL_UART
+    Detail_Uart_Init();
+    printf("Detail: USART3 TX on PB10 at %lu bps, one packet per mouse report\r\n",
+           (unsigned long)DETAIL_BAUD);
+#endif
 
     uint8_t  need_enum   = 0;
     uint16_t retry_ticks = 0;

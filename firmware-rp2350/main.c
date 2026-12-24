@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v2.2.0
+ * medidor-rp2350 v2.3.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (parser.js / serial.js).
  *
  * Pinos (troque nos #defines):
@@ -7,6 +7,8 @@
  *   GP3 = T1_CLICK   (saida de clique do CH32V307)
  *   GP4 = T1_MOTION  (saida de movimento do CH32V307)
  *   GND comum com o CH32V307.
+ *   GP5 = UART1 RX, 3 Mbps: detalhes do report vindos do PB10 do CH32 (detail.h).
+ *         So conteudo (dx, dy, botoes); o instante continua sendo a borda T1.
  *   GP6 -> GP2 e GP7 -> GP3, cada um com 1 kOhm: so para o autoteste (SELFTEST,
  *         selftest.h). Fora do autoteste GP6/GP7 ficam como entrada.
  *
@@ -39,18 +41,20 @@
 #include "hardware/gpio.h"
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
+#include "hardware/uart.h"
 #include "edge_ts.pio.h"
 #include "selftest.pio.h"
 #include "measure.h"
 #include "proto.h"
 #include "selftest.h"
+#include "detail.h"
 
 /* O mesmo codigo roda no Pico 2 (RP2350, 150 MHz) e no Pico (RP2040,
    125 MHz); o #VER diz qual e. O app le o clock no #STAT (hz=). */
 #if PICO_RP2040
-#define FW_VERSION      "medidor-rp2040 v2.2.0"
+#define FW_VERSION      "medidor-rp2040 v2.3.0"
 #else
-#define FW_VERSION      "medidor-rp2350 v2.2.0"
+#define FW_VERSION      "medidor-rp2350 v2.3.0"
 #endif
 
 #define PIN_T0          2
@@ -60,6 +64,7 @@
 
 #define FRAME_LEN       PROTO_FRAME_LEN
 #define RING_N          512    /* frames; potencia de 2 */
+#define SLOT_LEN        40     /* maior payload do anel (frame de duracao) */
 
 enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2 };
 
@@ -105,25 +110,59 @@ static struct {
 static char st_msg[PROTO_MAX_PAYLOAD + 1];     /* resultado: core 1 escreve, core 0 manda */
 static volatile bool st_msg_ready;
 
-/* ---------------- ring core1 -> core0 ---------------- */
-static uint8_t ring[RING_N][FRAME_LEN];
+/* ---------------- ring core1 -> core0 ----------------
+   Cada slot leva o kind e o tamanho do pacote: frames de medicao (20),
+   detalhes (16) e frames de duracao (40) dividem o mesmo anel, na ordem. */
+typedef struct { uint8_t kind, len; uint8_t b[SLOT_LEN]; } slot_t;
+static slot_t ring[RING_N];
 static volatile uint32_t ring_wr, ring_rd;
 
-static void frame_put(uint8_t type, uint8_t mode, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
+static void ring_put(uint8_t kind, const uint8_t *payload, uint8_t len) {
     uint32_t w = ring_wr;
     if (w - ring_rd >= RING_N) { st_ring_ovf++; return; }
-    uint8_t *f = ring[w % RING_N];
+    slot_t *sl = &ring[w % RING_N];
+    sl->kind = kind; sl->len = len;
+    memcpy(sl->b, payload, len);
+    __dmb();
+    ring_wr = w + 1;
+}
+
+static void frame_put(uint8_t type, uint8_t mode, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
+    uint8_t f[FRAME_LEN];
     f[0] = type; f[1] = mode; f[2] = 0; f[3] = sess_cur;
     memcpy(f + 4,  &seq, 4);
     memcpy(f + 8,  &t0,  4);
     memcpy(f + 12, &t1,  4);
     memcpy(f + 16, &lat, 4);
-    __dmb();
-    ring_wr = w + 1;
+    ring_put(PROTO_KIND_FRAME, f, FRAME_LEN);
+}
+
+/* ---------------- detalhes do report (F3, core 1) ---------------- */
+static det_t    DT;
+static uint32_t det_cur_edge;          /* indice da borda T1 em pair_t1 agora */
+
+static void det_emit(uint32_t seq, const det_pkt_t *p) {
+    uint8_t f[DET_FRAME_LEN];
+    det_frame(f, sess_cur, seq, p);
+    ring_put(PROTO_KIND_DETAIL, f, DET_FRAME_LEN);
+}
+
+static uint8_t det_axis(const cfg_t *c) { return c->mode == 1 ? DET_F_MOTION : DET_F_CLICK; }
+
+/* Le tudo o que a UART ja recebeu. Bytes com erro de quadro/paridade/quebra
+   contam como pacote ruim; o receptor se realinha no proximo 0xA5. */
+static void det_drain(uint32_t now) {
+    uart_hw_t *u = uart_get_hw(uart1);
+    while (!(u->fr & UART_UARTFR_RXFE_BITS)) {
+        uint32_t dr = u->dr;
+        if (dr & (UART_UARTDR_OE_BITS | UART_UARTDR_BE_BITS | UART_UARTDR_PE_BITS | UART_UARTDR_FE_BITS)) DT.bad++;
+        else det_byte(&DT, (uint8_t)dr, now);
+    }
 }
 
 static void emit(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
     frame_put(type, cfg.mode, seq, t0, t1, lat);
+    if (type == FT_SAMPLE) det_sample(&DT, seq, det_cur_edge, time_us_32());
 }
 
 /* ---------------- hardware ---------------- */
@@ -186,6 +225,7 @@ static void hw_restart(bool enable) {
 /* ---------------- core 1 ---------------- */
 static void clear_stats(void) {
     pair_clear_stats(&P);
+    det_clear_stats(&DT);
     st_fifo_full = st_ring_ovf = 0;
     st_stall_t0 = st_stall_t1 = 0;
 }
@@ -280,6 +320,7 @@ static void handle_cmd(const cmd_t *c) {
         break;
     case CMD_CONF:
         cfg = c->cfg; update_timing(); hw_restart(g_running);
+        det_reset(&DT, det_axis(&cfg));
         break;
     case CMD_STOP:
         g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
@@ -289,6 +330,7 @@ static void handle_cmd(const cmd_t *c) {
         __dmb();
         sess_cur = c->sess;                    /* depois de zerar: STAT com este numero ja vem zerado */
         update_timing(); hw_restart(true); g_running = true;
+        det_reset(&DT, det_axis(&cfg));
         break;
     case CMD_SELFTEST:
         /* O core 0 ja recusou com a medicao rodando; isto cobre um START na fila. */
@@ -307,6 +349,7 @@ static void measure_loop(void) {
 
         cmd_t cmd;
         while (cmdq_pop(&g_q, &cmd)) handle_cmd(&cmd);
+        det_drain(now);                                  /* sempre: a UART nao espera a medicao */
         if (ST.on) st_step(now);
         if (!g_running && !ST.on) { tight_loop_contents(); continue; }
 
@@ -326,10 +369,15 @@ static void measure_loop(void) {
             pio->fdebug = fd;                                /* W1C */
         }
         while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  pair_t0(pp, ~pio_sm_get(pio, SM_T0), time_us_32());   /* T0 primeiro */
-        while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(pp, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
+        while (!pio_sm_is_rx_fifo_empty(pio, t1sm)) {
+            uint32_t t = ~pio_sm_get(pio, t1sm);                                          /* ~X = contagem crescente */
+            if (!ST.on) det_cur_edge = det_edge(&DT, time_us_32());                       /* antes: a amostra sai no pair_t1 */
+            pair_t1(pp, t);
+        }
         while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);             /* eixo nao testado */
 
         pair_poll(pp, time_us_32(), gpio_get(PIN_T0) == cc->t0_rising);   /* depois dos FIFOs */
+        if (!ST.on) det_poll(&DT, time_us_32());
     }
 }
 
@@ -358,6 +406,10 @@ static void send_stat(void) {
           (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
           (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
           (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, sess, (unsigned long)hz_sys);
+    /* Detalhes do report (F3), numa linha propria: o #STAT ja chega perto dos 240. */
+    reply("#DET on=%u ok=%lu lost=%lu bad=%lu gap=%lu sess=%u",
+          DT.seen, (unsigned long)DT.ok, (unsigned long)DT.lost, (unsigned long)DT.bad,
+          (unsigned long)DT.gap, sess);
 }
 
 /* Poe o comando na fila. Cheia (o core 1 parado por mais de 7 comandos, o
@@ -407,15 +459,16 @@ static void handle_line(char *s) {
     else reply("#ERR comando desconhecido");
 }
 
-/* Frame de 20 bytes -> pacote de no maximo 20 + 6 + 1 (COBS) + 1 (0x00). */
-#define FRAME_PACKET_MAX (FRAME_LEN + 8)
+/* Slot de ate 40 bytes -> pacote de no maximo 40 + 6 + 1 (COBS) + 1 (0x00). */
+#define FRAME_PACKET_MAX (SLOT_LEN + 8)
 
 static void drain_frames(void) {
-    uint8_t out[FRAME_PACKET_MAX * 16];
+    static uint8_t out[FRAME_PACKET_MAX * 16];
     int n = 0, len = 0;
     uint32_t w = ring_wr; __dmb();
     while (n < 16 && ring_rd != w) {
-        len += (int)proto_pack(PROTO_KIND_FRAME, ring[ring_rd % RING_N], FRAME_LEN, out + len);
+        const slot_t *sl = &ring[ring_rd % RING_N];
+        len += (int)proto_pack(sl->kind, sl->b, sl->len, out + len);
         __dmb();
         ring_rd = ring_rd + 1;
         n++;
@@ -444,6 +497,14 @@ static void usb_loop(void) {
 int main(void) {
     stdio_init_all();                                        /* USB CDC: precisa ser no core 0 */
     P.emit = emit;
+    det_init(&DT, det_emit);
+    /* UART1 RX no GP5, so recepcao. Pull-up: sem o fio, a linha fica em
+       repouso (alto) e nao vira lixo. */
+    uart_init(uart1, DET_UART_BAUD);
+    uart_set_format(uart1, 8, 1, UART_PARITY_NONE);
+    uart_set_fifo_enabled(uart1, true);
+    gpio_set_function(DET_PIN_RX, GPIO_FUNC_UART);
+    gpio_pull_up(DET_PIN_RX);
     off_rise = pio_add_program(pio, &edge_rise_program);
     off_fall = pio_add_program(pio, &edge_fall_program);
     off_gen  = pio_add_program(gen, &selftest_gen_program);

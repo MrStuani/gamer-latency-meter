@@ -257,7 +257,7 @@ ok("md 2 eixos", md.includes("## CLIQUE (T1_CLICK)") && md.includes("## MOVIMENT
 ok("md eixo vazio", md.includes("sem amostras neste eixo"));
 
 const j = JSON.parse(json);
-ok("json schema", j.schema === "gamer-latency-meter/report@2", j.schema);
+ok("json schema", j.schema === "gamer-latency-meter/report@3", j.schema);
 ok("json language", j.language === "pt", j.language);
 ok("json firmware real", j.firmware === "medidor-rp2350 v2.0.0");
 ok("json conta perdidos e corrompidos", j.counters.lost === 0 && j.counters.corrupt === 0, j.counters);

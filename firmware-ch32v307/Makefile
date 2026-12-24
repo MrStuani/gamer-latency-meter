@@ -70,6 +70,7 @@ SRC_USB = \
 	src/hid_report_parser.c \
 	src/poll_sched.c \
 	src/click.c \
+	src/detail_pkt.c \
 	USB_Device/ch32v30x_usbfs_device.c \
 	USB_Device/usb_desc.c
 

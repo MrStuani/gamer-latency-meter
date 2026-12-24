@@ -107,6 +107,7 @@ COBS( ver | kind | len_lo | len_hi | payload[len] | crc_lo | crc_hi )  0x00
 
 ver   1  versão do protocolo = 2
 kind  1  1 = frame de medição (len = 20)   2 = texto (ASCII, sem '\n')
+         3 = frame de duração (len = 40, modo h)   4 = detalhes do report (len = 16, v2.3.0)
 len   2  tamanho do payload, little-endian (máx. 240)
 crc   2  CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF, sem reflexão) de ver..payload, LE
 ```
@@ -276,6 +277,62 @@ Decisões deliberadas:
 - Metadados em `.csv` nunca contêm aspas cruas (senão o Excel engole linhas
   seguintes); os cabeçalhos ficam entre aspas duplas.
 
+## Detalhes do report (F3, medidor v2.3.0 e CH32 v1.2.0)
+
+Um fio a mais, CH32 `PB10` (USART3 TX) → Pico `GP5` (UART1 RX), 3 Mbps 8N1.
+O CH32 manda um pacote de 16 bytes por report do mouse, por DMA, a partir da
+ISR de poll e depois das bordas de PA0/PA1 (`firmware-ch32v307/src/detail_pkt.h`):
+
+```
+0   1  sync 0xA5
+1   1  seq (u8, +1 por pacote; também nos pulados com o DMA ocupado)
+2   4  instante do CH32 em µs (u32, ticks de poll × 125; só diagnóstico)
+6   2  dx (i16, saturado)
+8   2  dy (i16, saturado)
+10  1  botões (bit n = botão n+1)
+11  1  flags: bit0 = PA0 subiu, bit1 = PA1 pulsou, bit2 = layout adivinhado
+12  1  contador de subidas de PA0 (u8, depois deste report)
+13  1  contador de pulsos de PA1 (u8, depois deste report)
+14  2  CRC16-CCITT-FALSE dos bytes 0..13, little-endian
+```
+
+16 bytes levam 53 µs a 3 Mbps: cabem nos 125 µs de um mouse de 8 kHz. Se o
+DMA ainda estiver ocupado, o pacote é pulado (o `seq` anda do mesmo jeito).
+
+**O instante oficial continua sendo a borda T1** que o PIO marca. No medidor
+(`firmware-rp2350/detail.c`), o core 1 conta as bordas T1 do eixo em teste
+desde o START. No primeiro pacote com o bit do eixo, se a última borda foi há
+menos de 400 µs (o pacote chega ~55 µs depois dela), fixa
+`offset = contador do CH32 − índice da borda`. Daí em diante o pacote aponta
+a sua borda pelo contador, e um pacote perdido não desalinha os seguintes. Um
+pacote que aponte uma borda que ainda não aconteceu desfaz o alinhamento. Uma
+amostra sem pacote em 3 ms conta como detalhe perdido (só depois de algum
+pacote válido: sem o fio nada é perdido).
+
+Para o app vai um pacote `kind = 4` logo depois do frame da amostra:
+
+```
+offset tamanho campo
+0      1      sessão (a mesma do frame)
+1      1      flags (as do CH32)
+2      1      botões
+3      1      0
+4      4      seq da amostra (u32)
+8      2      dx (i16)
+10     2      dy (i16)
+12     4      instante do CH32 (µs)
+```
+
+Depois de cada `#STAT` sai uma linha com os contadores dos detalhes:
+
+```
+#DET on=<0|1> ok=<n> lost=<n> bad=<n> gap=<n> sess=<n>
+```
+
+`on` = algum pacote válido desde o boot; `ok` = amostras com detalhe;
+`lost` = amostras sem; `bad` = pacotes com CRC ou byte ruim; `gap` = pacotes
+que faltaram no `seq` do CH32. Zerados no `START` e no `RESET`.
+
 ## Autoteste (`SELFTEST`, desde a v2.2.0)
 
 O Pico gera `n` pares T0 → T1 com atraso exato e mede os próprios pulsos pelo
@@ -322,6 +379,7 @@ entrada e pareamento; não confere o CH32 nem o T0 físico.
 | GP2       | T0 (ground truth, rewireável) |
 | GP3       | T1_CLICK (saída do tradutor)  |
 | GP4       | T1_MOTION (saída do tradutor) |
+| GP5       | detalhes do report (UART1 RX, 3 Mbps, do PB10 do CH32) |
 | GP6       | autoteste: saída para o T0 (jumper com 1 kΩ até GP2) |
 | GP7       | autoteste: saída para o T1 (jumper com 1 kΩ até GP3) |
 | USB       | CDC (config/dados)            |

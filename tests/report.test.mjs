@@ -132,7 +132,7 @@ ok("csv comentario de resumo por eixo",
    out.csv.match(/# Summary.*/g));
 
 const j = JSON.parse(out.json);
-eq("json schema",    j.schema, "gamer-latency-meter/report@2");
+eq("json schema",    j.schema, "gamer-latency-meter/report@3");
 eq("json lang",      j.language, "en");
 eq("json firmware",  j.firmware, "medidor-rp2350 v1.0.0");
 eq("json clock",     j.clock_hz, 150000000);

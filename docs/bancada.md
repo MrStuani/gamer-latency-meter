@@ -8,7 +8,7 @@ resultado esperado e o espaço para anotar.
 **Antes de começar**
 
 - **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
-  "depois" é o branch `revisao` (CH32 `v1.1.0`, medidor `v2.2.0`). Em cada
+  "depois" é o branch `revisao` (CH32 `v1.2.0`, medidor `v2.3.0`). Em cada
   medida, anote a versão do CH32 (o log de boot mostra a versão e o modo) e
   qual medidor fez a medida: o `#VER` no app diz `medidor-rp2350` (Pico 2) ou
   `medidor-rp2040` (Pico). Os itens 1 a 7 valem para as duas placas; o item 8
@@ -175,8 +175,8 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
 3. Faça o item 7 (A contra A) também com o Pico, para ter o piso dele.
 
 **Esperado.**
-- `#VER medidor-rp2350 v2.2.0` com `hz=150000000`, e `#VER medidor-rp2040
-  v2.2.0` com `hz=125000000`.
+- `#VER medidor-rp2350 v2.3.0` com `hz=150000000`, e `#VER medidor-rp2040
+  v2.3.0` com `hz=125000000`.
 - As medianas das duas placas ficam a menos do piso uma da outra: o T0 e o T1
   são os mesmos, e só muda a resolução (13,3 ns contra 16 ns), que é muito
   menor que o espalhamento do mouse.
@@ -215,6 +215,26 @@ uns 3 s). Faça nas duas placas. Depois tire o jumper GP7 → GP3 e repita.
 | Pico 2 | sem GP7 → GP3 | |
 | Pico | os dois | |
 | Pico | sem GP7 → GP3 | |
+
+## 10. Detalhes do report pela UART (F3)
+
+**Como.** Fio curto CH32 `PB10` → Pico `GP5`, junto de um GND. Grave o CH32
+v1.2.0 e o medidor v2.3.0. O log do CH32 deve mostrar `Detail: USART3 TX on
+PB10 at 3000000 bps`.
+1. Meça 500 cliques e 500 amostras de movimento. Olhe `detalhes ok / perdidos`
+   na tela e o `#DET` (botão STAT).
+2. No movimento, confira no CSV que dx/dy batem com o movimento feito (devagar
+   = valores pequenos, rápido = grandes).
+3. Largura de PA2 (item 4) com e sem o fio: a ISR cresce ~1 µs.
+4. Tire o fio no meio de uma medição: as amostras continuam; `lost` sobe.
+
+**Esperado.** `ok` igual ao número de amostras e `lost = 0`, `bad = 0`, `gap =
+0` em 8 kHz. Mediana da latência igual à de antes (o pacote não entra nela).
+
+| Medida | Amostras | ok | lost | bad | gap | Mediana antes / depois (µs) |
+|---|---|---|---|---|---|---|
+| clique | | | | | | |
+| movimento | | | | | | |
 
 ---
 

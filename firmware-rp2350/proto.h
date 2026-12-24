@@ -6,7 +6,8 @@
  *   COBS( ver | kind | len_lo | len_hi | payload[len] | crc_lo | crc_hi ) 0x00
  *
  *   ver   = PROTO_VERSION (2)
- *   kind  = PROTO_KIND_FRAME (1, payload de 20 bytes) ou PROTO_KIND_TEXT (2, ASCII sem '\n')
+ *   kind  = PROTO_KIND_FRAME (1, 20 bytes), PROTO_KIND_TEXT (2, ASCII sem '\n'),
+ *           PROTO_KIND_HOLD (3, 40 bytes) ou PROTO_KIND_DETAIL (4, 16 bytes)
  *   crc   = CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF) de ver..payload, little-endian
  *
  * O COBS garante que 0x00 so aparece como delimitador: se um byte se perde,
@@ -22,6 +23,8 @@
 #define PROTO_VERSION      2
 #define PROTO_KIND_FRAME   1
 #define PROTO_KIND_TEXT    2
+#define PROTO_KIND_HOLD    3       /* frame de duracao (modo h), 40 bytes */
+#define PROTO_KIND_DETAIL  4       /* detalhes do report (F3), 16 bytes */
 
 #define PROTO_FRAME_LEN    20
 #define PROTO_MAX_PAYLOAD  240

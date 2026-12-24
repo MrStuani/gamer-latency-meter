@@ -40,6 +40,8 @@ const REP_DEFAULTS = {
   "rep.corrupt": "corrupted",
   "rep.unknown": "unknown",
   "rep.col.axis": "axis",
+  "rep.detail": "Report detail (UART)",
+  "rep.filterOn": "motion filter |d| {min}\u2013{max}: {n} of {all} samples (only samples with report detail)",
   "what.mouse": "Mouse",
   "what.mouseFirmware": "Mouse firmware",
   "what.polling": "Polling rate",
@@ -75,6 +77,15 @@ const Report = (() => {
   const META_KEYS = META.map(([k]) => k);
   const META_MAX = 200;
   /* Texto de um campo: uma linha, sem espaços nas pontas, no máximo META_MAX. */
+  /* F3: filtro de movimento { min, max } em contagens, max(|dx|, |dy|). Sem
+     detalhe a amostra não entra (não dá para saber o tamanho). */
+  const filterOn = (f) => Boolean(f && (f.min !== null && f.min !== undefined || f.max !== null && f.max !== undefined));
+  function inFilter(r, f) {
+    if (r.dx === undefined || r.dx === null) return false;
+    const d = Math.max(Math.abs(r.dx), Math.abs(r.dy));
+    return (f.min === null || f.min === undefined || d >= f.min) && (f.max === null || f.max === undefined || d <= f.max);
+  }
+  const hasDetail = (arr) => arr.some((r) => r.dx !== undefined && r.dx !== null);
   const metaClean = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, META_MAX);
   const MIME = {
     txt: "text/plain;charset=utf-8",
@@ -236,7 +247,12 @@ const Report = (() => {
       { key: "click", label: label("rep.axis.click"), data: (ctx.data && ctx.data.click) || [] },
       { key: "motion", label: label("rep.axis.motion"), data: (ctx.data && ctx.data.motion) || [] }
     ];
+    const filter = filterOn(ctx.filter) ? { min: ctx.filter.min ?? null, max: ctx.filter.max ?? null } : null;
     for (const x of axes) {
+      /* x.all = todas (leituras do JSON); x.data = as da estatística */
+      x.all = x.data;
+      if (filter && x.key === "motion") x.data = x.all.filter((r) => inFilter(r, filter));
+      x.detail = hasDetail(x.all);
       x.stats = statsOf(x.data);
       x.unit = unitOf(x.stats ? x.stats.p50 : 0);
       x.bins = histogram(x.data, BINS, x.stats ? x.stats.p99 : null);
@@ -247,6 +263,11 @@ const Report = (() => {
     }
     /* Avisos que mudam a leitura do resultado: saem em todos os formatos. */
     const warnings = axes.filter((x) => x.cut).map((x) => x.label + ": " + label("rep.cut", { n: x.cut }));
+    if (filter) {
+      const m = axes.find((x) => x.key === "motion");
+      warnings.push(label("rep.filterOn", { n: m.data.length, all: m.all.length,
+        min: filter.min === null ? 0 : filter.min, max: filter.max === null ? "\u221e" : filter.max }));
+    }
     const counters = {
       total: cnt.total || 0,
       timeouts: cnt.timeouts || 0,
@@ -259,8 +280,19 @@ const Report = (() => {
       fifo_full: dev.fifo_full || 0,
       ring_ovf: dev.ring_ovf || 0,
       stall_t0: dev.stall_t0 || 0,
-      stall_t1: dev.stall_t1 || 0
+      stall_t1: dev.stall_t1 || 0,
+      detail: cnt.detail || 0,
+      detail_ok: dev.det_ok || 0,
+      detail_lost: dev.det_lost || 0,
+      detail_bad: dev.det_bad || 0,
+      detail_gap: dev.det_gap || 0
     };
+    /* Detalhes (F3): só aparece quando o CH32 mandou algum. */
+    const detailOn = Boolean(dev.det_on || counters.detail || axes.some((x) => x.detail));
+    const detailLine = detailOn
+      ? ["ok: " + counters.detail_ok, label("rep.lost") + ": " + counters.detail_lost,
+         "crc: " + counters.detail_bad, "gap: " + counters.detail_gap].join("  \u00b7  ")
+      : null;
     const LOSS = ["fifo_full", "ring_ovf", "stall_t0", "stall_t1"];
     const lossLine = LOSS.map((k) => k + ": " + counters[k]).join("  \u00b7  ");
     if (LOSS.some((k) => counters[k] > 0)) warnings.unshift(label("rep.lossAlert"));
@@ -288,7 +320,7 @@ const Report = (() => {
                      .map(([k, key]) => [label(key), metaClean(ctx.meta[k])]),
       cfg: c,
       cfgLines: configLines(c),
-      discarded, warnings, lossLine,
+      discarded, warnings, lossLine, filter, detailLine,
       discardLine: discarded.map(([k, v]) => k + ": " + v).join("  \u00b7  "),
       sampleLine: axes.map((x) => shortAxis(x.label) + " " + (x.stats ? x.stats.n : 0)).join("  \u00b7  ")
     };
@@ -328,6 +360,7 @@ const Report = (() => {
     L.push(pad(label("rep.samples"), a.sampleLine, w));
     L.push(pad(label("rep.discarded"), a.discardLine, w));
     L.push(pad(label("rep.devLoss"), a.lossLine, w));
+    if (a.detailLine) L.push(pad(label("rep.detail"), a.detailLine, w));
     for (const x of a.warnings) L.push("  \u26a0 " + x);
 
     for (const x of a.axes) {
@@ -375,6 +408,7 @@ const Report = (() => {
     L.push("- **" + label("rep.samples") + ":** " + a.sampleLine);
     L.push("- **" + label("rep.discarded") + ":** " + a.discardLine);
     L.push("- **" + label("rep.devLoss") + ":** " + a.lossLine);
+    if (a.detailLine) L.push("- **" + label("rep.detail") + ":** " + a.detailLine);
     for (const x of a.warnings) L.push("", "> \u26a0 " + x);
 
     for (const x of a.axes) {
@@ -409,6 +443,7 @@ const Report = (() => {
     L.push(note(label("rep.elapsed"), clock(a.elapsed)));
     L.push(note(label("rep.discarded"), a.discardLine.replace(/\s*·\s*/g, " · ")));
     L.push(note(label("rep.devLoss"), a.lossLine.replace(/\s*·\s*/g, " · ")));
+    if (a.detailLine) L.push(note(label("rep.detail"), a.detailLine.replace(/\s*·\s*/g, " · ")));
     for (const x of a.warnings) L.push(("# \u26a0 " + x).replace(/"/g, "'"));
     for (const x of a.axes) {
       L.push("", note(label("rep.col.axis"), x.label + " (" + label("rep.unit") + ": " + x.unit.label + ")"));
@@ -419,9 +454,13 @@ const Report = (() => {
         .join(" · ")));
       /* Coluna de dados em inglês fixo: dois usuários de idiomas diferentes geram
          o mesmo schema. Os rótulos humanos ficam nas linhas # acima. */
-      L.push(quote("sample") + "," + quote("seq") + "," + quote("latency_" + x.unit.suffix));
+      /* dx/dy/buttons (F3) só no bloco que tem detalhe; vazio na amostra sem. */
+      const det = x.detail;
+      L.push(quote("sample") + "," + quote("seq") + "," + quote("latency_" + x.unit.suffix) +
+             (det ? "," + quote("dx") + "," + quote("dy") + "," + quote("buttons") : ""));
       /* sample = posição no bloco (1..n); seq = número do firmware. */
-      x.data.forEach((r, i) => L.push((i + 1) + "," + r.seq + "," + raw(r.lat, x.unit)));
+      const cols = (r) => (!det ? "" : r.dx === undefined || r.dx === null ? ",,," : "," + r.dx + "," + r.dy + "," + r.btn);
+      x.data.forEach((r, i) => L.push((i + 1) + "," + r.seq + "," + raw(r.lat, x.unit) + cols(r)));
     }
     return "\ufeff" + L.join("\n") + "\n";
   }
@@ -430,7 +469,7 @@ const Report = (() => {
   function jsonBuild(a) {
     const c = a.cfg, k = a.counters;
     const obj = {
-      schema: "gamer-latency-meter/report@2",
+      schema: "gamer-latency-meter/report@3",
       generated_at: a.when.toISOString(),
       language: a.lang,
       session: a.session,
@@ -448,7 +487,11 @@ const Report = (() => {
       },
       counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
                   bounce: k.bounce, lost: k.lost, corrupt: k.corrupt,
-                  fifo_full: k.fifo_full, ring_ovf: k.ring_ovf, stall_t0: k.stall_t0, stall_t1: k.stall_t1 },
+                  fifo_full: k.fifo_full, ring_ovf: k.ring_ovf, stall_t0: k.stall_t0, stall_t1: k.stall_t1,
+                  detail: k.detail, detail_ok: k.detail_ok, detail_lost: k.detail_lost,
+                  detail_bad: k.detail_bad, detail_gap: k.detail_gap },
+      /* F3: filtro de movimento da estatística (as leituras vêm todas) */
+      filter: a.filter ? { motion_min: a.filter.min, motion_max: a.filter.max } : null,
       warnings: a.warnings,
       axes: {}
     };
@@ -457,6 +500,7 @@ const Report = (() => {
       obj.axes[x.key] = {
         label: x.label,
         samples: s ? s.n : 0,
+        samples_all: x.all.length,
         cut: x.cut,
         unit: "ns",
         stats: s ? {
@@ -467,7 +511,9 @@ const Report = (() => {
           min: latency(s.min), p50: latency(s.p50), mean: latency(s.mean), p95: latency(s.p95),
           p99: latency(s.p99), max: latency(s.max), std: latency(s.std)
         } : null,
-        readings: x.data.map((r) => ({ seq: r.seq, latency_ns: r.lat }))
+        readings: x.all.map((r) => (r.dx === undefined || r.dx === null
+          ? { seq: r.seq, latency_ns: r.lat }
+          : { seq: r.seq, latency_ns: r.lat, dx: r.dx, dy: r.dy, buttons: r.btn }))
       };
     }
     return JSON.stringify(obj, null, 2) + "\n";
@@ -483,7 +529,7 @@ const Report = (() => {
     };
   }
 
-  return { build, label, META, META_KEYS, metaClean, num, numRaw, latency, unitOf, raw, statsOf, histogram, quantile, stamp, clock, ext: EXT, mime: MIME };
+  return { build, label, META, META_KEYS, metaClean, inFilter, filterOn, num, numRaw, latency, unitOf, raw, statsOf, histogram, quantile, stamp, clock, ext: EXT, mime: MIME };
 })();
 
 if (typeof module === "object" && module.exports) module.exports = Report;

@@ -66,6 +66,9 @@ jobs:
       - name: Autoteste do medidor (gcc do runner)
         run: node tests/selftest.test.mjs
 
+      - name: Detalhes do report, CH32 e medidor (gcc do runner)
+        run: node tests/detail.test.mjs
+
   ch32v307:
     name: Firmware CH32V307 (GCC comum; o build oficial é o do MounRiver)
     runs-on: ubuntu-latest

@@ -21,7 +21,7 @@ const { ok, done } = checker();
   set("note", "mesa de vidro");
 
   const r = A.report();
-  ok("D3 JSON report@2", r.j.schema === "gamer-latency-meter/report@2", r.j.schema);
+  ok("D3 JSON report@3", r.j.schema === "gamer-latency-meter/report@3", r.j.schema);
   ok("D3 JSON leva os campos", r.j.meta && r.j.meta.mouse === "Mouse <X>" && r.j.meta.mouse_firmware === "1.2.3" &&
      r.j.meta.polling === "8000 Hz" && r.j.meta.switch_mode === "óptico" && r.j.meta.t0_source === "fita no botão" &&
      r.j.meta.translator === "CH32 v1.1.0 bInterval" && r.j.meta.note === "mesa de vidro", r.j.meta);
@@ -193,7 +193,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   /* exportar uma sessão: um report@2 com as leituras */
   const sid = A.get("sessions[0].id");
   const one = JSON.parse(A.get("sessionJson")(sid));
-  ok("D2 exportar uma sessão = report@2", one.schema === "gamer-latency-meter/report@2" && one.session === "Mouse <b>A</b>" &&
+  ok("D2 exportar uma sessão = report@3", one.schema === "gamer-latency-meter/report@3" && one.session === "Mouse <b>A</b>" &&
      one.axes.click.readings.length === 5 && one.meta.mouse === "X \"1\"", one.schema);
   const all = JSON.parse(A.get("allSessionsJson()"));
   ok("D2 exportar todas = sessions@1 com as guardadas", all.schema === "gamer-latency-meter/sessions@1" &&

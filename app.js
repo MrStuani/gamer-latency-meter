@@ -47,7 +47,7 @@ function fmtClock(ms) {
 }
 
 function refreshStats() {
-  const modeArr = DATA[currentMode()];
+  const modeArr = viewSamples(DATA, currentMode());
   const st = statsCached(modeArr);
   $("st-last").textContent  = modeArr.length ? fmtUs(modeArr[modeArr.length - 1].lat) : "—";
   $("st-avg").textContent   = st ? fmtUs(st.mean) : "—";
@@ -60,6 +60,7 @@ function refreshStats() {
   $("st-seq").textContent   = stCounters.total;
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
   $("st-devloss").textContent = (devInfo.bounce || 0) + " / " + devLoss(devInfo);
+  $("st-detail").textContent = devInfo.det_on ? devInfo.det_ok + " / " + devInfo.det_lost : "\u2014";
   showDataWarnings();
 }
 
@@ -642,6 +643,9 @@ function bindUI() {
   };
   $("btn-reset").onclick = resetDevice;
   $("btn-selftest").onclick = runSelftest;
+  const onFilter = () => { setMotionFilter($("flt-min").value, $("flt-max").value); lastRedraw = 0; redraw(); };
+  $("flt-min").addEventListener("change", onFilter);
+  $("flt-max").addEventListener("change", onFilter);
 
   $("cfg-preset").addEventListener("change", (e) => {
     if (e.target.value) applyPreset(e.target.value);
