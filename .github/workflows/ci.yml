@@ -85,7 +85,7 @@ jobs:
           test -z "$(find . -name '*.o')"
 
   rp2350:
-    name: Firmware RP2350
+    name: Firmware do medidor (Pico 2 / RP2350 e Pico / RP2040)
     runs-on: ubuntu-latest
     env:
       PICO_SDK_VERSION: "2.2.0"
@@ -110,7 +110,7 @@ jobs:
             -DPICO_BOARD=pico2 -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
           cmake --build build-rp2350
 
-      - name: Build para o Pico comum (RP2040; compila, não validado)
+      - name: Build para o Pico (RP2040)
         run: |
           cmake -S firmware-rp2350 -B build-rp2040 -G Ninja \
             -DPICO_BOARD=pico -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
@@ -120,4 +120,10 @@ jobs:
         with:
           name: medidor-rp2350
           path: build-rp2350/medidor.uf2
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medidor-rp2040
+          path: build-rp2040/medidor.uf2
           if-no-files-found: error

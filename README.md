@@ -14,7 +14,8 @@ edges with PIO state machines; a zero-dependency WebSerial web app
 > (WebSerial needs HTTPS — GitHub Pages already provides it.)
 >
 > 📦 **Prebuilt firmware** — [Releases](https://github.com/MrStuani/gamer-latency-meter/releases):
-> `pico2-medidor-latency-rp2350.uf2` (Pico 2, drag & drop) and
+> `pico2-medidor-latency-rp2350.uf2` (Pico 2, drag & drop; the original Pico
+> uses its own `.uf2`, see [Pico 2 and Pico](#pico-2-and-pico-rp2040)) and
 > `ch32v307-usbhid-latency.hex`/`.bin` (v1.0.1+, flash with WCH-LinkE).
 
 <p align="center">
@@ -187,7 +188,7 @@ node tests/report.test.mjs --write   # writes tests/out.{txt,md,csv,json} to eye
 The same tests, plus a build of the RP2350 firmware, run on every push and pull
 request (GitHub Actions, `.github/workflows/ci.yml`).
 
-## Wiring (Pico 2)
+## Wiring (Pico 2 or Pico)
 
 <p align="center">
   <img src="docs/img/perfboard.jpg" alt="Perfboard build: Pico 2 and CH32V307 connected with jumper wires" width="600">
@@ -198,7 +199,7 @@ request (GitHub Actions, `.github/workflows/ci.yml`).
   <img src="docs/img/wiring.png" alt="Wiring diagram: CH32V307 translator to Pico 2 meter" width="800">
 </p>
 
-| Pico 2 pin | Signal | Connects to |
+| Pico 2 / Pico pin | Signal | Connects to |
 |---|---|---|
 | `GP2` (pin 4) | `T0` — physical action (switch / photodiode+comparator) | your ground truth |
 | `GP3` (pin 5) | `T1_CLICK` — click level from CH32V307 `PA0` | translator |
@@ -388,10 +389,36 @@ cmake --build build
 Console is USB CDC (TinyUSB), UART disabled. Drop the resulting `.uf2` on the
 Pico 2 and it shows up as a serial port for the web app.
 
-**Original Pico (RP2040):** the same code builds with `-DPICO_BOARD=pico`
-(and no `PICO_PLATFORM`); CI builds it too. It compiles; it has **not been
-validated on a board**. The RP2040 runs at 125&nbsp;MHz, so one timestamp tick
-is 16&nbsp;ns instead of ~13&nbsp;ns (the app reads the clock from `#STAT`).
+#### Pico 2 and Pico (RP2040)
+
+The meter runs on both boards from the same code. Build for the original Pico
+with `-DPICO_BOARD=pico` (and no `PICO_PLATFORM`):
+
+```bash
+cmake -B build-pico -DPICO_BOARD=pico -DPICO_SDK_PATH=/path/to/pico-sdk
+cmake --build build-pico
+```
+
+CI builds both and keeps each `.uf2` as an artifact (`medidor-rp2350`,
+`medidor-rp2040`). A `.uf2` only runs on the chip it was built for, so flash the
+one that matches the board; `#VER` says which one is running
+(`medidor-rp2350 …` or `medidor-rp2040 …`).
+
+| | Pico 2 (RP2350) | Pico (RP2040) |
+|---|---|---|
+| Clock | 150&nbsp;MHz | 125&nbsp;MHz |
+| One timestamp count | ~13.3&nbsp;ns | 16&nbsp;ns |
+| PIO counter wraps every | ~57&nbsp;s | ~69&nbsp;s |
+| Pins and pinout | GP2/GP3/GP4, pins 4/5/6, GND 3 or 8 | the same |
+| Erratum E9 (pull-down) | affects A2 chips (see Wiring) | does not apply |
+
+Holdoff, timeout and the ns conversion use the clock the board reports, and the
+app reads it from `#STAT` (`hz=`), so the numbers mean the same on both. The two
+boards are two different instruments, though: compare mice measured with the same
+meter, and if you swap meters, measure the A-vs-A floor again
+([docs/bancada.md](docs/bancada.md)). The RP2040 build compiles without warnings
+and its pairing is tested on a PC at 125&nbsp;MHz; it has **not been validated
+on a board** yet.
 
 ## Serial protocol
 

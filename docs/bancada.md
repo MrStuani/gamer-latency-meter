@@ -1,15 +1,18 @@
 # Roteiro de bancada — o que só a placa responde
 
-Tudo o que mudou na revisão (fases A a E) passa nos testes no PC e compila,
+O medidor roda em duas placas: Pico 2 (RP2350) e Pico (RP2040). Tudo o que
+mudou na revisão (fases A a E) passa nos testes no PC e compila para as duas,
 mas **nada foi validado em hardware**. Este roteiro lista o que conferir, o
 resultado esperado e o espaço para anotar.
 
 **Antes de começar**
 
 - **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
-  "depois" é o branch `revisao` (CH32 `v1.1.0`, Pico `v2.1.0`). Anote a
-  versão de cada medida: o log de boot do CH32 mostra a versão e o modo; o app
-  mostra o `#VER` do Pico.
+  "depois" é o branch `revisao` (CH32 `v1.1.0`, medidor `v2.1.0`). Em cada
+  medida, anote a versão do CH32 (o log de boot mostra a versão e o modo) e
+  qual medidor fez a medida: o `#VER` no app diz `medidor-rp2350` (Pico 2) ou
+  `medidor-rp2040` (Pico). Os itens 1 a 7 valem para as duas placas; o item 8
+  compara uma com a outra.
 - **Não compare medidas de antes e de depois do patch entre si.** O patch muda
   a fase do poll em relação ao SOF, então o valor absoluto muda por
   construção. Compare só dentro do mesmo firmware.
@@ -160,6 +163,39 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
 | 1 × 5 | | | |
 | **piso escolhido** | | | |
 
+## 8. As duas placas: Pico 2 (RP2350) e Pico (RP2040)
+
+**Como.**
+1. Grave em cada placa o `.uf2` dela (artefatos `medidor-rp2350` e
+   `medidor-rp2040` do CI). Conecte cada uma ao app e anote o `#VER` e o
+   `hz=` do STAT.
+2. Com o **mesmo mouse, a mesma fita e o mesmo CH32**, meça 500 cliques com o
+   Pico 2, troque só o medidor (os mesmos fios em GP2/GP3/GP4/GND) e meça
+   500 com o Pico. Repita a troca 3 vezes.
+3. Faça o item 7 (A contra A) também com o Pico, para ter o piso dele.
+
+**Esperado.**
+- `#VER medidor-rp2350 v2.1.0` com `hz=150000000`, e `#VER medidor-rp2040
+  v2.1.0` com `hz=125000000`.
+- As medianas das duas placas ficam a menos do piso uma da outra: o T0 e o T1
+  são os mesmos, e só muda a resolução (13,3 ns contra 16 ns), que é muito
+  menor que o espalhamento do mouse.
+- Uma diferença sistemática maior que o piso entre as placas é um problema do
+  medidor a investigar (fiação, sincronizador de entrada, clock), não do
+  mouse.
+- No Pico, o E5 vale igual (pull-down em GP3/GP4), mas o erratum E9 não existe
+  no RP2040.
+
+| Troca | Medidor | `#VER` | `hz=` | Mediana (µs) | p95 | n |
+|---|---|---|---|---|---|---|
+| 1 | Pico 2 | | | | | |
+| 1 | Pico | | | | | |
+| 2 | Pico 2 | | | | | |
+| 2 | Pico | | | | | |
+| 3 | Pico 2 | | | | | |
+| 3 | Pico | | | | | |
+| **piso A contra A (item 7)** | Pico 2: | | | Pico: | | |
+
 ---
 
 ## Outros pontos da revisão para olhar na bancada
@@ -171,8 +207,6 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
   só (`START\nSTOP\n` pelo terminal): a medição deve terminar parada.
 - **Pull-down em GP3/GP4 (E5).** Com o CH32 desligado, nenhum T1 deve
   aparecer em 1 minuto de `START`.
-- **Pico comum (RP2040, E4).** Se tiver um, o mesmo roteiro do item 7 basta
-  para saber se ele mede igual (resolução de 16 ns).
 - **Prioridade da interrupção da CDC do CH32.** Não foi conferida. Se a
   largura de PA2 (item 4) variar muito com o terminal CDC aberto e
   recebendo log, a interrupção do USB device pode estar atrasando a ISR de

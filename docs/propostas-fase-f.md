@@ -4,7 +4,8 @@ Quatro recursos novos, cada um com o mínimo para decidir se vale fazer: o que
 resolve, como funcionaria, o que muda no protocolo e o que pode dar errado.
 Todos são aditivos: o fluxo atual de medição não muda.
 
-Pinos em uso hoje no Pico: GP2 (T0), GP3 (T1_CLICK), GP4 (T1_MOTION).
+Pinos em uso hoje no medidor (iguais no Pico 2 e no Pico): GP2 (T0),
+GP3 (T1_CLICK), GP4 (T1_MOTION).
 Os números de pino abaixo são sugestões.
 
 ---
@@ -30,8 +31,8 @@ T0 → T1 com atraso conhecido e medir os próprios pulsos pelo caminho normal
   a recomendada.
 - **Critério:** a latência esperada é `atraso` ciclos exatos. O contador anda
   1 a cada 2 ciclos e as duas entradas passam pelo mesmo sincronizador de
-  2 ciclos, então o resultado deve ficar dentro de ±2 ciclos (~13 ns a
-  150 MHz). Resposta: `#SELFTEST ok n=500 min=… max=… esperado=…` ou
+  2 ciclos, então o resultado deve ficar dentro de ±2 ciclos (~13 ns no
+  Pico 2 a 150 MHz, 16 ns no Pico a 125 MHz). Resposta: `#SELFTEST ok n=500 min=… max=… esperado=…` ou
   `#SELFTEST falhou …` com o primeiro desvio.
 - **App:** um botão "Autoteste" em Conexão, com o resultado no log. Opcional:
   ir junto no relatório como "medidor conferido em <data>".

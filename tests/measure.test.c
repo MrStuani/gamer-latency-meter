@@ -280,8 +280,36 @@ static void test_cmdq(void) {
     CHECK("depois de dar a volta, em ordem", ordered && k == (int)CMDQ_N - 1, "%d", k);
 }
 
+/* RP2040 (Pico comum) a 125 MHz: 1 contagem = 2 ciclos = 16 ns. O pareamento
+   usa o hz que recebe; nada pode supor 150 MHz. */
+#define HZ40      125000000u
+#define US40(x)   ((uint32_t)((x) * 62.5))
+static void test_rp2040(void) {
+    cfg_t c;
+    CHECK("RP2040: 1 contagem = 16 ns", ticks_to_ns(1, HZ40) == 16, "%u", ticks_to_ns(1, HZ40));
+    CHECK("RP2040: 1 s", ticks_to_ns(62500000u, HZ40) == 1000000000u, "%u", ticks_to_ns(62500000u, HZ40));
+    conf_parse("up f c 200000 100000", &c);
+    memset(&P, 0, sizeof P);
+    P.emit = cap; nf = 0;
+    pair_config(&P, &c, HZ40);
+    pair_restart(&P);
+    CHECK("RP2040: holdoff de 200 ms em contagens", P.holdoff_ticks == 12500000u, "%lu", (unsigned long)P.holdoff_ticks);
+    uint32_t now = 1000000;
+    pair_poll(&P, now, false); pair_poll(&P, now + 10000, false); now += 10000;
+    pair_t0(&P, 5000, now); pair_t1(&P, 5000 + US40(300));
+    CHECK("RP2040: 300 us medidos como 300 us", nf == 1 && F[0].type == FT_SAMPLE && F[0].lat == 300000u,
+          "frames=%d lat=%u", nf, nf ? F[0].lat : 0);
+    /* a volta do contador e a ~68,7 s a 125 MHz: um clique 60 s depois ainda e medido */
+    for (uint32_t e = 100; e < 60000; e += 100) pair_poll(&P, now + e * 1000, false);
+    uint32_t t = 5000u + 60000u * 62500u;
+    pair_t0(&P, t, now + 60000000u); pair_t1(&P, t + US40(300));
+    CHECK("RP2040: clique 60 s depois e medido", nf == 2 && F[1].type == FT_SAMPLE && F[1].lat == 300000u,
+          "frames=%d", nf);
+}
+
 int main(void) {
     test_cmdq();
+    test_rp2040();
     test_conf();
     test_pairing();
     test_rest();

@@ -40,7 +40,13 @@
 #include "measure.h"
 #include "proto.h"
 
+/* O mesmo codigo roda no Pico 2 (RP2350, 150 MHz) e no Pico (RP2040,
+   125 MHz); o #VER diz qual e. O app le o clock no #STAT (hz=). */
+#if PICO_RP2040
+#define FW_VERSION      "medidor-rp2040 v2.1.0"
+#else
 #define FW_VERSION      "medidor-rp2350 v2.1.0"
+#endif
 
 #define PIN_T0          2
 #define PIN_T1_CLICK    3
