@@ -50,7 +50,47 @@ export const frames = (list) => {
   return out;
 };
 
-export function createApp() {
+/* IndexedDB falso, em memória, com o pouco que o app usa (open, createObjectStore,
+   transaction, put, clear, getAll). `shared` é o "disco": passe o mesmo para
+   dois apps e o segundo encontra o que o primeiro gravou (recarregar a página). */
+export function fakeIndexedDB(shared = new Map()) {
+  const later = (f) => setTimeout(f, 0);
+  return {
+    shared,
+    open() {
+      const req = {};
+      later(() => {
+        const db = {
+          objectStoreNames: { contains: (n) => shared.has(n) },
+          createObjectStore(n) { shared.set(n, new Map()); return {}; },
+          transaction(n) {
+            const st = shared.get(n);
+            const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+            tx.objectStore = () => ({
+              put(v, k) { st.set(k, structuredClone(v)); return {}; },
+              clear() { st.clear(); return {}; },
+              getAll() {
+                const r = {};
+                later(() => { r.result = [...st.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => structuredClone(v));
+                              r.onsuccess && r.onsuccess({ target: r }); });
+                return r;
+              }
+            });
+            setTimeout(() => tx.oncomplete && tx.oncomplete(), 1);
+            return tx;
+          },
+          close() {}
+        };
+        req.result = db;
+        if (!shared.has("sessions") && req.onupgradeneeded) req.onupgradeneeded({ target: req });
+        req.onsuccess && req.onsuccess({ target: req });
+      });
+      return req;
+    }
+  };
+}
+
+export function createApp(opts = {}) {
   const downloads = [];
   const cache = new Map();
   const VALUES = {
@@ -100,6 +140,7 @@ export function createApp() {
     URL: { createObjectURL: (b) => { downloads.push(b); return "blob:stub/" + downloads.length; }, revokeObjectURL() {} },
     window: { addEventListener() {}, dispatchEvent() {} }
   };
+  if (opts.indexedDB) sandbox.indexedDB = opts.indexedDB;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   const SCRIPTS = [...src("index.html").matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1]);

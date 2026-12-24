@@ -267,7 +267,8 @@ const MS = 1000000;   // 1 ms em ns
   await C.startOk("#ACK START 2");
   C.feed("#STAT run=1 mode=c ok=9 timeouts=0 drops=0 order=4 stray=0 bounce=0 fifo_full=0 ring_ovf=3 stall_t0=0 stall_t1=0 sess=1 hz=150000000");
   ok("R3 STAT de outra sessão não muda os contadores", C.get("devInfo.ring_ovf") === 0 && C.get("devInfo.order") === 0, C.get("devInfo"));
-  ok("R3 STAT de outra sessão não alerta", !C.logs().some((l) => l.cls === "e"), C.logs().slice(0, 2));
+  ok("R3 STAT de outra sessão não alerta",
+     !C.logs().some((l) => l.text.startsWith(C.get("I18N.t")("rep.lossAlert"))), C.logs().slice(0, 2));
   C.feed("#STAT run=1 mode=c ok=1 timeouts=0 drops=0 order=1 stray=0 bounce=0 fifo_full=0 ring_ovf=0 stall_t0=0 stall_t1=0 sess=2 hz=150000000");
   ok("R3 STAT da sessão certa é lido", C.get("devInfo.order") === 1, C.get("devInfo"));
   C.dispose();

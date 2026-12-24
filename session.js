@@ -1,5 +1,6 @@
-/* Medidor de Latência — estado da medição: amostras, contadores, duração e
-   configuração confirmada pelo dispositivo. Script clássico (sem módulos ES). */
+/* Medidor de Latência — estado da medição: amostras, contadores, duração,
+   configuração confirmada pelo dispositivo e as sessões guardadas (memória e
+   IndexedDB). Script clássico (sem módulos ES). */
 
 "use strict";
 
@@ -62,8 +63,8 @@ let sessionCfg = null;     // configuração confirmada da medição atual/últi
 
 /* ============================ sessões ============================ */
 /* A medição atual vive nos globais acima (DATA, stCounters, devInfo...). Cada
-   START guarda a anterior em `sessions`, só em memória: fechar a página perde
-   o que não foi exportado. */
+   START guarda a anterior em `sessions`, que também vai para o IndexedDB do
+   navegador quando ele deixa (Store, abaixo). */
 const MAX_SESSIONS = 20;
 const sessions = [];       // sessões guardadas, a mais antiga primeiro
 let sessionSeq = 0;
@@ -93,14 +94,35 @@ function archiveSession() {
     s.counters = { ...stCounters };
     s.dev = { ...devInfo };
     s.meta = { ...currentSession.meta };
-    sessions.push(s);
-    if (sessions.length > MAX_SESSIONS) {
-      sessions.splice(0, sessions.length - MAX_SESSIONS);
-      log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
-    }
+    pushSession(s);
     /* a próxima medição costuma ser do mesmo mouse: herda os campos (cópia) */
     currentSession = { id: ++sessionSeq, name: "", meta: { ...currentSession.meta } };
+    storeSave();
   }
+}
+
+/* Junta uma sessão às guardadas, respeitando MAX_SESSIONS (a mais antiga sai). */
+function pushSession(s, quiet) {
+  sessions.push(s);
+  if (sessions.length > MAX_SESSIONS) {
+    sessions.splice(0, sessions.length - MAX_SESSIONS);
+    if (!quiet) log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
+  }
+}
+
+/* Apaga uma sessão guardada (não a atual). */
+function deleteSession(id) {
+  const i = sessions.findIndex((s) => s.id === id);
+  if (i < 0) return false;
+  sessions.splice(i, 1);
+  storeSave();
+  return true;
+}
+
+/* Apaga todas as guardadas, na página e no navegador. */
+function forgetSessions() {
+  sessions.length = 0;
+  storeSave();
 }
 
 function findSession(id) {
@@ -113,13 +135,15 @@ function setSessionMeta(id, key, value) {
   const s = id === currentSession.id ? currentSession : sessions.find((x) => x.id === id);
   if (!s) return false;
   s.meta[key] = Report.metaClean(value);
+  if (s !== currentSession) storeSave();
   return true;
 }
 
+const cleanName = (name) => String(name == null ? "" : name).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 40);
 function renameSession(id, name) {
-  const clean = String(name || "").trim().slice(0, 40);
+  const clean = cleanName(name);
   if (id === currentSession.id) currentSession.name = clean;
-  else { const s = sessions.find((x) => x.id === id); if (s) s.name = clean; }
+  else { const s = sessions.find((x) => x.id === id); if (s) { s.name = clean; storeSave(); } }
 }
 
 /* Amostras de um eixo de uma sessão ou de um grupo (lista de ids). Uma sessão
@@ -236,7 +260,200 @@ function reportContext() {
     config: sessionCfg || readConfig(),
     dev: devInfo,
     elapsedMs: elapsedNow(),
+    startedAt,
     sessionName: sessionName(currentSession),
     meta: currentSession.meta
   };
+}
+
+/* ======================= exportar e importar sessões (D2) ======================= */
+/* Uma sessão sai como um relatório JSON comum (report@2); todas, num pacote
+   sessions@1 com a lista de relatórios. Importar lê os dois e o report@1. */
+const SESS_SCHEMA = "gamer-latency-meter/sessions@1";
+const REPORT_SCHEMAS = ["gamer-latency-meter/report@1", "gamer-latency-meter/report@2"];
+const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+
+function sessionContext(s) {
+  return { data: s.data, counters: s.counters || {}, config: s.cfg || {}, dev: s.dev || {},
+           elapsedMs: s.elapsedMs || 0, startedAt: s.startedAt || 0, sessionName: sessionName(s), meta: s.meta };
+}
+
+function sessionJson(id) {
+  const s = findSession(id);
+  return s ? Report.build(s.current ? reportContext() : sessionContext(s)).json : null;
+}
+
+/* As guardadas e a atual, se tiver amostras. */
+function allSessionsJson() {
+  const list = sessionList().filter((s) => s.data.click.length || s.data.motion.length);
+  return JSON.stringify({ schema: SESS_SCHEMA, exported_at: new Date().toISOString(),
+                          reports: list.map((s) => JSON.parse(sessionJson(s.id))) }, null, 2) + "\n";
+}
+
+/* Validação do que vem de fora: qualquer campo fora do esperado recusa o
+   relatório inteiro (não dá para confiar no resto). Texto passa por
+   cleanName/metaClean e é escapado na tela (esc, em app.js). */
+const isU32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+const ONE_OF = { t0pull: ["f", "up", "down"], edge: ["r", "f"], mode: ["c", "m"] };
+
+function cfgFrom(c) {
+  if (!c || typeof c !== "object") return null;
+  if (c.t0pull == null && c.edge == null && c.mode == null) return null;   // sessão sem config
+  for (const k of Object.keys(ONE_OF)) if (!ONE_OF[k].includes(c[k])) throw new Error("config." + k);
+  if (!isU32(c.holdoff_us) || !isU32(c.timeout_us)) throw new Error("config");
+  for (const k of ["rest_us", "quiet_us"]) if (c[k] != null && !isU32(c[k])) throw new Error("config." + k);
+  return cfgOf(c.t0pull, c.edge, c.mode, c.holdoff_us, c.timeout_us, c.rest_us ?? null, c.quiet_us ?? null);
+}
+
+function readingsFrom(ax) {
+  if (ax === undefined || ax === null) return [];
+  if (typeof ax !== "object" || !Array.isArray(ax.readings) || ax.readings.length > MAX_SAMPLES) throw new Error("axes");
+  return ax.readings.map((r) => {
+    if (!r || !isU32(r.seq) || typeof r.latency_ns !== "number" || !Number.isFinite(r.latency_ns) ||
+        r.latency_ns < 0 || r.latency_ns > 1e10) throw new Error("readings");
+    return { seq: r.seq, t0: null, t1: null, lat: r.latency_ns };
+  });
+}
+
+/* Um relatório (report@1/@2) -> sessão guardada, ou null se não for válido. */
+function sessionFromReport(j) {
+  try {
+    if (!j || typeof j !== "object" || !REPORT_SCHEMAS.includes(j.schema)) return null;
+    if (!j.axes || typeof j.axes !== "object" || Array.isArray(j.axes)) return null;
+    const data = { click: readingsFrom(j.axes.click), motion: readingsFrom(j.axes.motion) };
+    const k = j.counters && typeof j.counters === "object" ? j.counters : {};
+    const num = (v) => (isU32(v) ? v : 0);
+    const counters = emptyCounters();
+    for (const key of Object.keys(counters)) counters[key] = num(k[key]);
+    counters.cut_click = num(j.axes.click && j.axes.click.cut);
+    counters.cut_motion = num(j.axes.motion && j.axes.motion.cut);
+    const dev = { ver: typeof j.firmware === "string" ? j.firmware.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 80) : null,
+                  hz: isU32(j.clock_hz) ? j.clock_hz : null,
+                  order: num(k.order), stray: num(k.stray), bounce: num(k.bounce) };
+    for (const key of LOSS_KEYS) dev[key] = num(k[key]);
+    const meta = emptyMeta();
+    for (const key of Report.META_KEYS) meta[key] = Report.metaClean(j.meta && j.meta[key]);
+    const started = typeof j.started_at === "string" ? Date.parse(j.started_at) : NaN;
+    return { id: 0, name: cleanName(j.session), meta, cfg: cfgFrom(j.config),
+             startedAt: Number.isFinite(started) ? started : 0,
+             elapsedMs: isU32(j.elapsed_ms) ? j.elapsed_ms : 0, data, counters, dev };
+  } catch (e) {
+    return null;
+  }
+}
+
+/* Texto de um arquivo importado. Devolve { ok, bad } (relatórios aceitos e
+   recusados) ou { ok: 0, bad: 0, error: true } se o arquivo não é nosso. */
+function importSessionsText(text) {
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) { j = null; }
+  let list = null;
+  if (j && j.schema === SESS_SCHEMA && Array.isArray(j.reports)) list = j.reports;
+  else if (j && REPORT_SCHEMAS.includes(j.schema)) list = [j];
+  if (!list) { log.e(I18N.t("log.importBad")); return { ok: 0, bad: 0, error: true }; }
+  let ok = 0, bad = 0;
+  for (const r of list) {
+    const s = sessionFromReport(r);
+    if (!s) { bad++; continue; }
+    s.id = ++sessionSeq;
+    pushSession(s);
+    ok++;
+  }
+  (bad ? log.e : log.m)(I18N.t("log.imported", { ok, bad }));
+  storeSave();
+  return { ok, bad };
+}
+
+/* ======================= guardar no navegador (IndexedDB) ======================= */
+/* As sessões guardadas sobrevivem a fechar a página. Sem IndexedDB (modo
+   privado, bloqueado) o app segue só em memória e avisa (sess.storeOff). */
+const Store = { ok: null, db: null, timer: null };
+
+function storeOff() {
+  Store.ok = false; Store.db = null;
+  log.e(I18N.t("sess.storeOff"));
+}
+
+/* Abre o banco e carrega o que estiver lá. Sempre resolve. */
+function storeInit() {
+  return new Promise((resolve) => {
+    let req;
+    try {
+      if (typeof indexedDB === "undefined" || !indexedDB) throw new Error("no indexedDB");
+      req = indexedDB.open("gamer-latency-meter", 1);
+    } catch (e) { storeOff(); resolve(); return; }
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains("sessions")) db.createObjectStore("sessions");
+    };
+    req.onerror = req.onblocked = () => { storeOff(); resolve(); };
+    req.onsuccess = (e) => {
+      Store.db = e.target.result; Store.ok = true;
+      storeLoad().then(resolve, () => { storeOff(); resolve(); });
+    };
+  });
+}
+
+function storeLoad() {
+  return new Promise((resolve, reject) => {
+    try {
+      const req = Store.db.transaction("sessions", "readonly").objectStore("sessions").getAll();
+      req.onerror = reject;
+      req.onsuccess = (e) => {
+        const recs = Array.isArray(e.target.result) ? e.target.result : [];
+        for (const rec of recs) { const s = sessionFromRecord(rec); if (s) pushSession(s, true); }
+        /* a atual (vazia) fica com o número depois das restauradas */
+        if (recs.length && !DATA.click.length && !DATA.motion.length) currentSession.id = ++sessionSeq;
+        resolve();
+      };
+    } catch (e) { reject(e); }
+  });
+}
+
+const toRecord = (s) => ({ v: 1, name: s.name, meta: s.meta, cfg: s.cfg, startedAt: s.startedAt,
+                           elapsedMs: s.elapsedMs, data: s.data, counters: s.counters, dev: s.dev });
+
+/* O banco é da mesma origem, mas confere o formato: um registro estragado
+   (ou de outra versão) é ignorado em vez de quebrar a página. */
+function sessionFromRecord(r) {
+  try {
+    if (!r || r.v !== 1 || !r.data || !Array.isArray(r.data.click) || !Array.isArray(r.data.motion)) return null;
+    const okRow = (x) => x && isU32(x.seq) && typeof x.lat === "number" && Number.isFinite(x.lat);
+    const data = { click: r.data.click.filter(okRow).slice(0, MAX_SAMPLES),
+                   motion: r.data.motion.filter(okRow).slice(0, MAX_SAMPLES) };
+    const meta = emptyMeta();
+    for (const k of Report.META_KEYS) meta[k] = Report.metaClean(r.meta && r.meta[k]);
+    let cfg = null;
+    try { cfg = cfgFrom(r.cfg); } catch (e) { cfg = null; }
+    return { id: ++sessionSeq, name: cleanName(r.name), meta, cfg,
+             startedAt: Number.isFinite(r.startedAt) ? r.startedAt : 0,
+             elapsedMs: Number.isFinite(r.elapsedMs) ? r.elapsedMs : 0, data,
+             counters: { ...emptyCounters(), ...(r.counters || {}) }, dev: { ...(r.dev || {}) } };
+  } catch (e) {
+    return null;
+  }
+}
+
+/* Grava daqui a pouco (várias mudanças seguidas viram uma gravação). */
+function storeSave() {
+  if (!Store.ok) return;
+  clearTimeout(Store.timer);
+  Store.timer = setTimeout(storeFlush, 300);
+}
+
+/* Grava agora: a lista inteira substitui a anterior. Sempre resolve. */
+function storeFlush() {
+  clearTimeout(Store.timer);
+  if (!Store.ok) return Promise.resolve();
+  return new Promise((resolve) => {
+    const fail = () => { log.e(I18N.t("log.storeFail")); resolve(); };
+    try {
+      const tx = Store.db.transaction("sessions", "readwrite");
+      const st = tx.objectStore("sessions");
+      st.clear();
+      sessions.forEach((s, i) => st.put(toRecord(s), i));
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = fail;
+    } catch (e) { fail(); }
+  });
 }

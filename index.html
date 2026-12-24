@@ -288,7 +288,7 @@
     <!-- ===================== sessões ===================== -->
     <section class="card">
       <h2 data-i18n="sess.title">Sessions</h2>
-      <p class="note" data-i18n="sess.hint">Each START keeps the previous measurement here (only while this page is open). Rename them and compare two below.</p>
+      <p class="note" data-i18n="sess.hint">Each START keeps the previous measurement here. Rename them, describe what was measured, compare two below, and export or import them as JSON.</p>
       <div class="table-wrap">
         <table class="sess-table">
           <thead><tr>
@@ -298,6 +298,16 @@
           <tbody id="sess-rows"></tbody>
         </table>
       </div>
+      <div class="row">
+        <label class="inline"><span data-i18n="sess.io">Session</span> <select id="io-sess"></select></label>
+        <button id="btn-sess-export" data-i18n="sess.export">Export session (JSON)</button>
+        <button id="btn-sess-delete" data-i18n="sess.delete">Delete session</button>
+        <button id="btn-sess-export-all" data-i18n="sess.exportAll">Export all (JSON)</button>
+        <button id="btn-sess-import" data-i18n="sess.import">Import JSON</button>
+        <input id="sess-import" type="file" accept=".json,application/json" class="hidden" />
+        <button id="btn-sess-forget" data-i18n="sess.forget">Delete all saved</button>
+      </div>
+      <p id="sess-store" class="note"></p>
       <h3 data-i18n="what.title">What was measured</h3>
       <p class="note" data-i18n="what.hint">Optional. Goes into every report and export. Edits the session chosen here; a new session copies these fields.</p>
       <div class="grid" id="meta-form">

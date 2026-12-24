@@ -1,7 +1,7 @@
 /* Medidor de Latência — fase D da revisão: comparar mouses com método
    (node tests/fase_d.test.mjs). Cada item roda num app novo (tests/lib/app-sandbox.mjs). */
 
-import { createApp, checker, frame, frames, src } from "./lib/app-sandbox.mjs";
+import { createApp, checker, frame, frames, src, fakeIndexedDB } from "./lib/app-sandbox.mjs";
 
 const { ok, done } = checker();
 
@@ -167,6 +167,126 @@ const { ok, done } = checker();
      .every((id) => new RegExp(`id="${id}"`).test(src("index.html"))));
   ok("D1 compare.js carregado pela página", /<script src="compare.js"><\/script>/.test(src("index.html")));
   A.dispose();
+}
+
+/* ---------- D2: exportar, importar e guardar sessões ---------- */
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+{
+  const disk = new Map();
+  const A = createApp({ indexedDB: fakeIndexedDB(disk) });
+  await wait(20);
+  const T = A.get("I18N.t");
+  ok("D2 IndexedDB disponível", A.get("Store.ok") === true &&
+     String(A.cache.get("sess-store").textContent) === T("sess.storeOn"), A.cache.get("sess-store").textContent);
+
+  /* duas sessões medidas, a primeira com nome e campos */
+  await A.startOk("#ACK START 1");
+  for (let i = 1; i <= 5; i++) A.pump(frame(0, 0, i, 1000000 + i * 1000, 1));
+  A.get("renameSession")(A.get("currentSession.id"), "Mouse <b>A</b>");
+  A.get("setSessionMeta")(A.get("currentSession.id"), "mouse", "X \"1\"");
+  await A.startOk("#ACK START 2");
+  for (let i = 1; i <= 3; i++) A.pump(frame(0, 0, i, 2000000, 2));
+  await A.startOk("#ACK START 3");
+  await A.get("storeFlush()");
+  ok("D2 sessões guardadas no IndexedDB", disk.get("sessions").size === 2, disk.get("sessions").size);
+
+  /* exportar uma sessão: um report@2 com as leituras */
+  const sid = A.get("sessions[0].id");
+  const one = JSON.parse(A.get("sessionJson")(sid));
+  ok("D2 exportar uma sessão = report@2", one.schema === "gamer-latency-meter/report@2" && one.session === "Mouse <b>A</b>" &&
+     one.axes.click.readings.length === 5 && one.meta.mouse === "X \"1\"", one.schema);
+  const all = JSON.parse(A.get("allSessionsJson()"));
+  ok("D2 exportar todas = sessions@1 com as guardadas", all.schema === "gamer-latency-meter/sessions@1" &&
+     all.reports.length === 2 && all.reports[1].axes.click.readings.length === 3, all.reports && all.reports.length);
+  A.get("document.getElementById('io-sess').value = '" + sid + "'");
+  A.setValue("io-sess", String(sid));
+  const nDl = A.downloads.length;
+  A.click("btn-sess-export");
+  ok("D2 botão exporta um arquivo", A.downloads.length === nDl + 1);
+  A.click("btn-sess-export-all");
+  ok("D2 botão exporta todas", A.downloads.length === nDl + 2);
+
+  /* recarregar a página: um app novo com o mesmo "disco" */
+  const B = createApp({ indexedDB: fakeIndexedDB(disk) });
+  await wait(20);
+  ok("D2 sessões voltam ao recarregar", B.get("sessions.length") === 2 &&
+     B.get("sessions[0].name") === "Mouse <b>A</b>" && B.get("sessions[0].data.click.length") === 5 &&
+     B.get("sessions[0].meta.mouse") === "X \"1\"", B.get("sessions.map((s) => [s.name, s.data.click.length])"));
+  ok("D2 ids sem colisão com a sessão atual", new Set(B.get("sessionList().map((s) => s.id)")).size === 3);
+  B.get("lastSessRender = 0; renderSessions()");
+  const html = String(B.cache.get("sess-rows").innerHTML);
+  ok("D2 nome restaurado aparece escapado", html.includes("Mouse &lt;b&gt;A&lt;/b&gt;") && !html.includes("<b>"));
+
+  /* importar o que A exportou: round trip */
+  const C = createApp();
+  await wait(5);
+  const r = C.get("importSessionsText")(A.get("allSessionsJson()"));
+  ok("D2 importar todas", r.ok === 2 && r.bad === 0 && C.get("sessions.length") === 2, r);
+  const p50 = (app, i) => app.get("Report.statsOf")(app.get(`sessions[${i}].data.click`)).p50;
+  ok("D2 round trip mantém amostras, nome, campos e config", p50(C, 0) === p50(A, 0) &&
+     C.get("sessions[0].name") === "Mouse <b>A</b>" && C.get("sessions[0].meta.mouse") === "X \"1\"" &&
+     C.get("sessions[0].cfg.holdoff_us") === A.get("sessions[0].cfg.holdoff_us") &&
+     C.get("sessions[0].cfg.mode") === "c", [p50(C, 0), p50(A, 0)]);
+  ok("D2 importar um report@2 solto", C.get("importSessionsText")(A.get("sessionJson")(sid)).ok === 1 &&
+     C.get("sessions.length") === 3);
+  /* report@1 (sem meta) continua sendo lido */
+  const old = JSON.parse(A.get("sessionJson")(sid));
+  old.schema = "gamer-latency-meter/report@1"; delete old.meta;
+  ok("D2 lê report@1", C.get("importSessionsText")(JSON.stringify(old)).ok === 1 &&
+     C.get("sessions[3].meta.mouse") === "");
+  ok("D2 log conta importadas", C.logs().some((l) => l.text === T("log.imported", { ok: 1, bad: 0 })));
+
+  /* arquivos ruins: recusados, nada muda */
+  const n0 = C.get("sessions.length");
+  const bad = (txt) => C.get("importSessionsText")(txt);
+  ok("D2 JSON quebrado", bad("{ nao é json").ok === 0 && bad("{ nao é json").error === true);
+  ok("D2 schema desconhecido", bad(JSON.stringify({ schema: "outro@1" })).ok === 0);
+  const evil = JSON.parse(A.get("sessionJson")(sid));
+  evil.axes.click.readings[0].latency_ns = "1e6<script>";
+  ok("D2 leitura não numérica recusa o relatório", bad(JSON.stringify(evil)).bad === 1);
+  const evil2 = JSON.parse(A.get("sessionJson")(sid));
+  evil2.config.mode = "<img src=x onerror=alert(1)>";
+  ok("D2 config inválida recusa o relatório", bad(JSON.stringify(evil2)).bad === 1);
+  const mixed = JSON.parse(A.get("allSessionsJson()"));
+  mixed.reports[1].axes = "nada";
+  ok("D2 pacote com um ruim: importa o bom, conta o ruim", (() => { const x = bad(JSON.stringify(mixed)); return x.ok === 1 && x.bad === 1; })());
+  ok("D2 só o bom entrou", C.get("sessions.length") === n0 + 1);
+  const evil3 = JSON.parse(A.get("sessionJson")(sid));
+  evil3.session = "<img src=x onerror=alert(1)>" + "y".repeat(100);
+  evil3.meta.note = "<script>alert(1)</script>";
+  C.get("importSessionsText")(JSON.stringify(evil3));
+  C.get("lastSessRender = 0; renderSessions()");
+  const h3 = String(C.cache.get("sess-rows").innerHTML);
+  ok("D2 texto importado escapado e limitado", !h3.includes("<img") && h3.includes("&lt;img") &&
+     C.get("sessions[sessions.length - 1].name").length === 40, h3.slice(-400));
+
+  /* apagar: uma e todas, também no disco */
+  await B.get("storeFlush()");
+  B.get("deleteSession")(B.get("sessions[0].id"));
+  await B.get("storeFlush()");
+  ok("D2 apagar uma sessão", B.get("sessions.length") === 1 && disk.get("sessions").size === 1);
+  ok("D2 a sessão atual não se apaga", B.get("deleteSession")(B.get("currentSession.id")) === false);
+  B.get("forgetSessions()");
+  await B.get("storeFlush()");
+  ok("D2 apagar todas", B.get("sessions.length") === 0 && disk.get("sessions").size === 0);
+  [A, B, C].forEach((x) => x.dispose());
+}
+{
+  /* navegador sem IndexedDB ou bloqueado: segue em memória e avisa */
+  for (const idb of [undefined, { open() { throw new Error("SecurityError"); } }]) {
+    const A = createApp(idb ? { indexedDB: idb } : {});
+    await wait(10);
+    const T = A.get("I18N.t");
+    ok("D2 sem armazenamento: avisa", A.get("Store.ok") === false &&
+       String(A.cache.get("sess-store").textContent) === T("sess.storeOff") &&
+       A.logs().some((l) => l.text === T("sess.storeOff")));
+    await A.startOk("#ACK START 1");
+    A.pump(frame(0, 0, 1, 1000000, 1));
+    await A.startOk("#ACK START 2");
+    await A.get("storeFlush()");
+    ok("D2 sem armazenamento: sessões em memória", A.get("sessions.length") === 1);
+    A.dispose();
+  }
 }
 
 done();

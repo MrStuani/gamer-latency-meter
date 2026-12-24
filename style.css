@@ -290,7 +290,8 @@ select, input {
 .sess-table .note { margin: 0; }
 .cmp-table tbody th { color: var(--mut); font-weight: 500; }
 .card h3 { margin: 16px 0 6px; font-size: 13px; color: var(--txt); }
-label.check { display: inline-flex; align-items: center; gap: 6px; }
+label.check, label.inline { display: inline-flex; align-items: center; gap: 6px; }
+label.inline select { width: auto; margin: 0; }
 label.check input { width: auto; margin: 0; }
 #cmp-verdict { font-variant-numeric: tabular-nums; }
 

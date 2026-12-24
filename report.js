@@ -282,6 +282,7 @@ const Report = (() => {
       resolution: dev.hz ? 2e9 / dev.hz : null,
       elapsed: ctx.elapsedMs || 0,
       session: ctx.sessionName || null,
+      startedAt: ctx.startedAt || null,
       meta: META_KEYS.reduce((o, k) => { o[k] = metaClean(ctx.meta && ctx.meta[k]) || null; return o; }, {}),
       metaLines: META.filter(([k]) => ctx.meta && metaClean(ctx.meta[k]))
                      .map(([k, key]) => [label(key), metaClean(ctx.meta[k])]),
@@ -433,6 +434,7 @@ const Report = (() => {
       generated_at: a.when.toISOString(),
       language: a.lang,
       session: a.session,
+      started_at: a.startedAt ? new Date(a.startedAt).toISOString() : null,
       meta: a.meta,
       firmware: a.firmware,
       clock_hz: a.hz,

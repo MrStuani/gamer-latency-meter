@@ -215,6 +215,7 @@ function renderSessions() {
   }).join("");
 
   renderMetaForm(list);
+  fillSelect($("io-sess"), list, list.length > 1 ? list[list.length - 2].id : list[0].id);
 
   const a = $("cmp-a"), b = $("cmp-b");
   const prev = list.length > 1 ? list[list.length - 2].id : list[0].id;
@@ -308,6 +309,45 @@ function bindSessions() {
       renderSessions();
     });
   }
+
+  /* D2: exportar, importar, apagar */
+  const ioId = () => Number($("io-sess").value);
+  $("btn-sess-export").onclick = () => {
+    const s = findSession(ioId());
+    if (!s) return;
+    const name = (s.name || "").replace(/[^\w.-]+/g, "_").slice(0, 40);
+    download(blob(sessionJson(s.id), "application/json"),
+             `${I18N.t("exp.csvName")}${name ? "_" + name : ""}_${ts()}.json`, "application/json");
+  };
+  $("btn-sess-export-all").onclick = () =>
+    download(blob(allSessionsJson(), "application/json"), `${I18N.t("exp.csvName")}_sessions_${ts()}.json`,
+             "application/json");
+  $("btn-sess-import").onclick = () => $("sess-import").click();
+  $("sess-import").addEventListener("change", async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > IMPORT_MAX_BYTES) { log.e(I18N.t("log.importBig", { mb: Math.round(f.size / 1048576) })); return; }
+    try { importSessionsText(await f.text()); }
+    catch (err) { log.e(I18N.t("log.importBad")); }
+    renderSessions();
+  });
+  const ask = (msg) => (typeof confirm === "function" ? confirm(msg) : true);
+  $("btn-sess-delete").onclick = () => {
+    const s = findSession(ioId());
+    if (!s || s.current) { log.e(I18N.t("sess.noDeleteCurrent")); return; }
+    if (ask(I18N.t("sess.confirmDelete", { name: sessionName(s) }))) { deleteSession(s.id); renderSessions(); }
+  };
+  $("btn-sess-forget").onclick = () => {
+    if (sessions.length && ask(I18N.t("sess.confirmForget"))) { forgetSessions(); renderSessions(); }
+  };
+}
+
+/* D2: onde as sessões guardadas ficam. */
+function showStore() {
+  const el = $("sess-store");
+  el.textContent = I18N.t(Store.ok ? "sess.storeOn" : "sess.storeOff");
+  el.className = Store.ok ? "note" : "warn";
 }
 
 /* ============================ UI ============================ */
@@ -581,6 +621,7 @@ function bindUI() {
   window.addEventListener("i18n:change", () => {
     cfgNote();
     renderSessions();
+    if (Store.ok !== null) showStore();
     setUi(Boolean(port));
     if (!("serial" in navigator)) $("conn-hint").textContent = I18N.t("ws.notAvail");
   });
@@ -635,3 +676,4 @@ if (!("serial" in navigator)) {
 applyTheme(readTheme());
 bindUI();
 redraw();
+storeInit().then(() => { showStore(); renderSessions(); });
