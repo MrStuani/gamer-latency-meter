@@ -628,10 +628,10 @@ RETRY:
        fallback. The keyboard always uses the boot layout. */
     if (Ctl.Interface[0].Type == DEC_MOUSE)
     {
-        static uint8_t rdesc_buf[256];
+        static uint8_t rdesc_buf[HID_RDESC_MAX];
         uint16_t want = (Ctl.Interface[0].ReportDescLen
-                         && Ctl.Interface[0].ReportDescLen <= 256)
-                        ? Ctl.Interface[0].ReportDescLen : 256;
+                         && Ctl.Interface[0].ReportDescLen <= HID_RDESC_MAX)
+                        ? Ctl.Interface[0].ReportDescLen : HID_RDESC_MAX;
         hid_mouse_layout_t layout;
         uint8_t rdesc_ok = 0;
 
@@ -682,12 +682,14 @@ RETRY:
                live format detection cannot undo (byte0 == 0). The empirical
                report layout is kept and live detection refines the Report ID
                from the actual frames. */
-            printf("[hid] warn: descriptor parse failed, "
-                   "using empirical report layout (rdesc_len=%u)\r\n",
+            printf("\r\n[hid] !!! WARNING: GUESSED LAYOUT !!!\r\n"
+                   "[hid] descriptor parse failed (rdesc_len=%u): buttons/X/Y are read\r\n"
+                   "[hid] from fixed 8-bit offsets. On a 16-bit mouse motion is WRONG.\r\n"
+                   "[hid] Do not trust motion results from this mouse.\r\n\r\n",
                    (unsigned)Ctl.Interface[0].ReportDescLen);
 #if HID_CDC_DIAG
             printf("[rdesc] ");
-            for (i = 0; i < len && i < 256; i++)
+            for (i = 0; i < len && i < HID_RDESC_MAX; i++)
                 printf("%02X ", rdesc_buf[i]);
             printf("\r\n");
 #endif

@@ -12,6 +12,10 @@ extern "C" {
 #define HID_PARSE_OK    0
 #define HID_PARSE_FAIL  1
 
+/* Bytes of the report descriptor the firmware fetches. Long descriptors (vendor
+   features first, mouse after byte 256) exist; 1 KB is static RAM, not stack. */
+#define HID_RDESC_MAX   1024
+
 /******************************************************************************/
 /* Mouse layout extracted from a HID Report Descriptor.
  *
