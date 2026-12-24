@@ -132,6 +132,14 @@ static void hw_restart(bool enable) {
     }
     if (cfg.t0pull == PULL_UP)   gpio_pull_up(PIN_T0);
     if (cfg.t0pull == PULL_DOWN) gpio_pull_down(PIN_T0);
+    /* T1 (ativos em alto, saidas push-pull do CH32): pull-down fraco para nao
+       flutuar com o CH32 desligado, em reset ou sem fio, quando ruido viraria
+       T1. Com o CH32 ligado ele nao muda nada. RP2350 A2, erratum E9: depois
+       de o pino ir a alto e o driver sair, o pull-down interno pode nao o
+       trazer de volta (fica perto de 2 V, parado). O pior caso e um T1 preso,
+       sem bordas; para garantir o nivel, um resistor externo (README). */
+    gpio_pull_down(PIN_T1_CLICK);
+    gpio_pull_down(PIN_T1_MOTION);
     busy_wait_us(200);                                   /* deixa o nivel assentar antes de ler */
 
     sm_setup(SM_T0,  PIN_T0,        cfg.t0_rising);

@@ -208,6 +208,16 @@ request (GitHub Actions, `.github/workflows/ci.yml`).
 Signals are **3.3&nbsp;V** — never apply 5&nbsp;V to the pins. The in-app pinout
 diagram (all languages) shows every step.
 
+**T1 inputs with the CH32 off.** `GP3`/`GP4` have a weak internal pull-down,
+so with the CH32 unpowered, in reset or unplugged they read low instead of
+floating (noise there would count as T1 edges). With the CH32 running nothing
+changes: its outputs are push-pull. On RP2350 A2 chips, erratum E9 can keep a
+pin near 2&nbsp;V after it was driven high and the driver went away (the
+internal pull-down is too weak to pull it back): the line then sits still, with
+no false edges, but at a wrong level. If you unplug the CH32 while the Pico
+stays on, add an external pull-down on `GP3`/`GP4` (a few kΩ; check the
+erratum in the RP2350 datasheet for the value) or re-plug the Pico.
+
 ### Measuring the motion axis (T1_MOTION)
 
 The translator's `PA1` motion pulse is generated from the **USB-HID data the PC
