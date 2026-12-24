@@ -588,7 +588,11 @@ function bindUI() {
   $("btn-apply").onclick = applyConfButton;
   $("btn-start").onclick = startMeasurement;
   $("btn-stop").onclick  = stopMeasurement;
-  $("btn-stat").onclick  = async () => { logNextStat = true; await sendLine("STAT"); };
+  $("btn-stat").onclick  = async () => {
+    logNextStat = true;
+    try { await sendLine("STAT"); }
+    catch (e) { logNextStat = false; log.e(I18N.t("log.noReply", { cmd: "STAT" }) + " " + e); }
+  };
   $("btn-reset").onclick = resetDevice;
 
   $("cfg-preset").addEventListener("change", (e) => {

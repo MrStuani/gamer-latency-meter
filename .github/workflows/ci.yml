@@ -42,6 +42,9 @@ jobs:
       - name: Comparação A x B com intervalo de confiança (compare.js)
         run: node tests/compare.test.mjs
 
+      - name: Fase E da revisão (robustez)
+        run: node tests/fase_e.test.mjs
+
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
