@@ -20,7 +20,7 @@ let oldFwWarned = false;   // o aviso de firmware antigo sai uma vez por conexã
 function resetParser() {
   rxBuf = new Uint8Array(0);
   oldFwWarned = false;
-  rxOpen = true; rxSess = null;
+  rxOpen = true; rxSess = null; rxAwaitStart = false;
 }
 
 /* Frame de outra sessão (ainda no anel do Pico) ou fora da medição: não é
@@ -67,6 +67,7 @@ function handleText(t) {
     return;
   }
   (t.startsWith("#ERR") ? log.e : log.m)(t);
+  rxOnReply(t);
   settleReply(t);
 }
 

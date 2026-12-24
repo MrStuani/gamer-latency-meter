@@ -87,13 +87,10 @@ async function openSession() {
   archiveSession();
   clearData();
   sessionCfg = deviceCfg;
-  rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior */
-  let ack;
-  try { ack = await command("START", "START"); }
-  catch (e) { stopClock(); throw e; } /* START sem ACK: a medição não começou */
-  const n = /^#ACK START (\d+)/.exec(ack);
-  rxSess = n && Number(n[1]) > 0 ? Number(n[1]) : null;
-  rxOpen = true;
+  rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior; */
+  rxAwaitStart = true;                /* o ACK reabre (rxOnReply, no parser) */
+  try { await command("START", "START"); }
+  catch (e) { rxAwaitStart = false; stopClock(); throw e; }   /* sem ACK: não começou */
   startedAt = Date.now();
   elapsedFinal = 0;
   running = true;
@@ -126,6 +123,21 @@ async function applyConfButton() {
     log.e(e.message);
   }
   redraw();
+}
+
+/* STOP: espera o ACK (o parser fecha a entrada de frames nele) e pede um STAT
+   final para os contadores. Sem resposta, para do mesmo jeito e avisa: o
+   pedido do usuário foi parar. O command() vem antes de qualquer await para a
+   espera estar registrada quando o ACK chegar. */
+async function stopMeasurement() {
+  const reply = command("STOP", "STOP");
+  try { await reply; }
+  catch (e) { rxOpen = false; log.e(e.message); }
+  stopClock();
+  redraw();
+  if (!writer) return;
+  try { await sendLine("STAT"); }
+  catch (e) { log.e(I18N.t("log.noReply", { cmd: "STAT" }) + " " + e); }
 }
 
 /* ============================ sessões ============================ */
@@ -432,7 +444,7 @@ function bindUI() {
 
   $("btn-apply").onclick = applyConfButton;
   $("btn-start").onclick = startMeasurement;
-  $("btn-stop").onclick  = async () => { stopClock(); redraw(); await sendLine("STOP"); };
+  $("btn-stop").onclick  = stopMeasurement;
   $("btn-stat").onclick  = async () => { logNextStat = true; await sendLine("STAT"); };
   $("btn-reset").onclick = resetDevice;
 

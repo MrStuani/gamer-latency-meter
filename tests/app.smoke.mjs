@@ -414,10 +414,10 @@ ok("duracao nos 4 formatos", ["txt", "md", "csv"].every((k) => after[k].includes
    JSON.parse(after.json).elapsed_ms >= 5000,
    [after.txt.match(/Dura.*/)?.[0], JSON.parse(after.json).elapsed_ms]);
 
-/* ---------- frame atrasado depois do STOP nao reativa a medicao ---------- */
+/* ---------- frame atrasado depois do ACK do STOP: descartado, nao reativa ---------- */
 const nBefore = get("DATA.click.length");
 get("pump")(frame(0, 0, 77, 600000));
-ok("frame atrasado e guardado", get("DATA.click.length") === nBefore + 1);
+ok("frame atrasado depois do ACK STOP e descartado", get("DATA.click.length") === nBefore, get("DATA.click.length"));
 ok("frame atrasado nao reativa", get("running") === false);
 get("refreshStats")();
 ok("frame atrasado nao zera a duracao", tile("st-elapsed") === "5,0 s", tile("st-elapsed"));

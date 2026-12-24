@@ -19,6 +19,21 @@ let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/lim
    null = firmware v2.0.x, que manda sempre 0: aceita qualquer frame. */
 let rxOpen = true;
 let rxSess = null;
+let rxAwaitStart = false;  // o app enviou START e espera o ACK
+
+/* Chamado pelo parser a cada linha "#", antes de resolver o comando: os frames
+   que vêm logo depois do ACK, na mesma leitura da serial, já seguem a regra
+   nova. Frames até o ACK do STOP são válidos (o Pico ainda media); depois, não. */
+function rxOnReply(t) {
+  const m = /^#ACK START(?: (\d+))?/.exec(t);
+  if (m && rxAwaitStart) {
+    rxAwaitStart = false;
+    rxSess = m[1] && Number(m[1]) > 0 ? Number(m[1]) : null;
+    rxOpen = true;
+  } else if (/^#ACK (STOP|RESET)\b/.test(t)) {
+    rxOpen = false;
+  }
+}
 let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório

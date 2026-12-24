@@ -3,7 +3,8 @@
    Cobre o lado do app. O lado do Pico (número de sessão no frame em B2,
    RXSTALL por SM em B5) fica em firmware-rp2350/main.c, que ainda não tem teste no PC. */
 
-import { createApp, checker, frame, frames } from "./lib/app-sandbox.mjs";
+import { createApp, checker, frame, frames, textPkt } from "./lib/app-sandbox.mjs";
+const join = (...parts) => Uint8Array.from(parts.flatMap((p) => [...p]));
 
 const { ok, done } = checker();
 const MS = 1000000;   // 1 ms em ns
@@ -68,6 +69,17 @@ const MS = 1000000;   // 1 ms em ns
      A.get("stCounters"));
   A.dispose();
 
+  /* ACK e frames novos na mesma leitura da serial: os frames não se perdem */
+  const S = createApp();
+  const ps = S.click("btn-start");
+  await S.tick(); S.feed(S.confAck());
+  await S.tick();
+  S.pump(join(frame(0, 0, 9, 9990000, 4), textPkt("#ACK START 5"), frame(0, 0, 1, 700000, 5), frame(0, 0, 2, 700000, 5)));
+  await ps;
+  ok("B2 frames logo depois do ACK, no mesmo bloco, entram", S.get("DATA.click.length") === 2 &&
+     S.get("DATA.click").every((s) => s.lat === 700000), S.get("DATA.click").map((s) => s.lat));
+  S.dispose();
+
   /* firmware v2.0.x: "#ACK START" sem número e f[3] sempre 0 */
   const O = createApp();
   await O.startOk("#ACK START");
@@ -93,6 +105,17 @@ const MS = 1000000;   // 1 ms em ns
   ok("B3 frame depois do ACK STOP é descartado", !A.get("DATA.click").some((s) => s.seq === 5), A.get("DATA.click.length"));
   ok("B3 STAT final depois do ACK STOP", A.sent.includes("STAT"), A.sent);
   A.dispose();
+
+  /* ACK STOP e frame atrasado na mesma leitura: o frame não entra */
+  const S = createApp();
+  await S.startOk();
+  const ps = S.click("btn-stop");
+  await S.tick();
+  S.pump(join(frame(0, 0, 1, 800000), textPkt("#ACK STOP"), frame(0, 0, 2, 800000)));
+  await ps;
+  ok("B3 frame depois do ACK STOP, no mesmo bloco, é descartado",
+     S.get("DATA.click").map((s) => s.seq).join() === "1", S.get("DATA.click").map((s) => s.seq));
+  S.dispose();
 
   /* STOP sem resposta: aparece no log, sem rejeição solta */
   const N = createApp();
