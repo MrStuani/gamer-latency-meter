@@ -108,7 +108,14 @@ async function openSession() {
   rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior; */
   rxAwaitStart = true;                /* o ACK reabre (rxOnReply, no parser) */
   try { await command("START", "START"); }
-  catch (e) { rxAwaitStart = false; stopClock(); throw e; }   /* sem ACK: não começou */
+  catch (e) {
+    /* Sem ACK o app considera a medição parada. O Pico pode ter começado (ACK
+       atrasado): o STOP deixa os dois de acordo. */
+    rxAwaitStart = false;
+    stopClock();
+    if (writer) sendLine("STOP").catch(() => {});
+    throw e;
+  }
   startedAt = Date.now();
   elapsedFinal = 0;
   running = true;

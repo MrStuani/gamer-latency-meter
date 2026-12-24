@@ -232,6 +232,47 @@ const MS = 1000000;   // 1 ms em ns
   A.dispose();
 }
 
+/* ---------- revisão: casos do /code-review ---------- */
+{
+  /* START sem ACK a tempo: o Pico pode ter começado. O app, que considera a
+     medição parada, manda STOP para os dois concordarem. */
+  const A = createApp();
+  A.sent.length = 0;
+  const p = A.click("btn-start");
+  await A.tick(); A.feed(A.confAck());
+  await p;                                     /* o START estoura o replyTimeoutMs */
+  await A.tick();
+  ok("R1 START sem ACK: app parado e STOP enviado", A.get("running") === false && A.sent.includes("STOP"), A.sent);
+  A.dispose();
+
+  /* Aplicar outra config com a medição rodando: o Pico já mede com ela depois
+     do #ACK CONF. Um frame que chega junto não pode ir para a sessão antiga. */
+  const B = createApp();
+  await B.startOk("#ACK START 1");
+  for (let i = 1; i <= 3; i++) B.pump(frame(0, 0, i, 800000, 1));
+  B.setValue("cfg-edge", "r");
+  const q = B.click("btn-apply");
+  await B.tick();
+  B.pump(join(textPkt(B.confAck()), frame(0, 0, 4, 5 * MS, 1)));
+  await B.tick(); B.feed("#ACK START 2");
+  await q;
+  const old = B.get("sessions[0] ? sessions[0].data.click.map((s) => s.lat) : []");
+  ok("R2 frame com a config nova não entra na sessão antiga", old.length === 3 && !old.includes(5 * MS), old);
+  ok("R2 nem na sessão nova (número antigo)", !B.get("DATA.click").some((s) => s.lat === 5 * MS), B.get("DATA.click.length"));
+  B.dispose();
+
+  /* STAT logo depois do ACK, antes de o core 1 zerar os contadores: o
+     firmware v2.1.0 informa a sessão no STAT e o app ignora a de outro número. */
+  const C = createApp();
+  await C.startOk("#ACK START 2");
+  C.feed("#STAT run=1 mode=c ok=9 timeouts=0 drops=0 order=4 stray=0 bounce=0 fifo_full=0 ring_ovf=3 stall_t0=0 stall_t1=0 sess=1 hz=150000000");
+  ok("R3 STAT de outra sessão não muda os contadores", C.get("devInfo.ring_ovf") === 0 && C.get("devInfo.order") === 0, C.get("devInfo"));
+  ok("R3 STAT de outra sessão não alerta", !C.logs().some((l) => l.cls === "e"), C.logs().slice(0, 2));
+  C.feed("#STAT run=1 mode=c ok=1 timeouts=0 drops=0 order=1 stray=0 bounce=0 fifo_full=0 ring_ovf=0 stall_t0=0 stall_t1=0 sess=2 hz=150000000");
+  ok("R3 STAT da sessão certa é lido", C.get("devInfo.order") === 1, C.get("devInfo"));
+  C.dispose();
+}
+
 /* ---------- B6: frame perdido no começo ---------- */
 {
   const A = createApp();
