@@ -112,6 +112,13 @@ volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
    gains no instruction at all. The 10 ms loop consumes and clears it. */
 volatile uint8_t g_usb_err = 0;
 
+/* Work the ISR hands to the main loop (C3): clearing a STALL is a full control
+   transfer (100 us waits, up to 10000 NAK retries), and printf shares the CDC
+   ring with the main loop. The ISR only raises the flag; while a STALL waits
+   for repair the ISR stops polling, so the two never share the host. */
+static volatile uint8_t g_stall_pending = 0;
+static volatile uint8_t g_det_print     = 0;   /* report id to announce, 0 = none */
+
 /* Which ticks poll, and the TIM3 tick count (8 kHz) used as a clock. */
 static poll_sched_t      g_sched  = { 1, 0 };
 static volatile uint32_t g_ticks  = 0;
@@ -226,8 +233,9 @@ void TIM3_IRQHandler(void)
 
     GPIOA->BSHR = PIN_DEBUG;
 
-    /* No HID interface enumerated yet (e.g. device disconnected) */
-    if (Ctl.InterfaceNum == 0)
+    /* No HID interface enumerated yet (e.g. device disconnected), or a STALL
+       waiting for the main loop to clear it */
+    if (Ctl.InterfaceNum == 0 || g_stall_pending)
     {
         GPIOA->BCR = PIN_DEBUG;
         return;
@@ -289,8 +297,7 @@ void TIM3_IRQHandler(void)
                             Ctl.Interface[0].KeyOffset = 2;
                         }
                         Ctl.Interface[0].ReportID = g_det_report_id;
-                        printf("[hid] live: report_id=%u, empirical layout\r\n",
-                               g_det_report_id);
+                        g_det_print = g_det_report_id;   /* printed by the main loop */
 #if HID_CDC_DIAG
                         g_diag_dirty = 1;
 #endif
@@ -473,11 +480,7 @@ void TIM3_IRQHandler(void)
 
 
         if (s == (USB_PID_STALL | ERR_USB_TRANSFER))
-        {
-            USBHSH_ClearEndpStall(Dev.bEp0MaxPks,
-                                  Ctl.Interface[0].InEndpAddr[0] | 0x80);
-            Ctl.Interface[0].InEndpTog[0] = 0;
-        }
+            g_stall_pending = 1;     /* cleared by the main loop (Stall_Repair) */
     }
 
     GPIOA->BCR = PIN_DEBUG;
@@ -554,6 +557,8 @@ static uint8_t Enumerate_Device(void)
     /* Start from a clean interface table: a previous failed attempt may have
        filled part of it. The ISR is idle here (Ctl.InterfaceNum == 0). */
     memset(&Ctl, 0, sizeof(Ctl));
+    g_stall_pending = 0;   /* a STALL of the previous device is not this one's */
+    g_det_print     = 0;
 
 RETRY:
     Delay_Ms(100);
@@ -903,6 +908,30 @@ static void Loop_Wait(void)
 }
 
 /******************************************************************************/
+/* ISR hand-offs (C3), run from the main loop with interrupts on. */
+static void Stall_Repair(void)
+{
+    if (!g_stall_pending) return;
+    if (Ctl.InterfaceNum)
+    {
+        uint8_t s = USBHSH_ClearEndpStall(Dev.bEp0MaxPks,
+                                          Ctl.Interface[0].InEndpAddr[0] | 0x80);
+        Ctl.Interface[0].InEndpTog[0] = 0;
+        printf("[usb] IN endpoint STALL, clear %s (0x%02x)\r\n",
+               s == ERR_SUCCESS ? "ok" : "failed", s);
+    }
+    g_stall_pending = 0;            /* the ISR polls again */
+}
+
+static void Det_Announce(void)
+{
+    uint8_t id = g_det_print;
+    if (!id) return;
+    g_det_print = 0;
+    printf("[hid] live: report_id=%u, empirical layout (guessed: X/Y may be wrong)\r\n", id);
+}
+
+/******************************************************************************/
 /* Commands from the PC over the CDC, one per line. */
 static void Cmd_Handle(const char *line)
 {
@@ -1060,6 +1089,8 @@ int main(void)
         LED_Status_Update();
         Poll_Check();
         Cmd_Poll();
+        Stall_Repair();
+        Det_Announce();
 
         Loop_Wait();
         CDC_Flush();
