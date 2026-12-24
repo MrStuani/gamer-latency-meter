@@ -249,6 +249,9 @@
         <label><span data-i18n="cfg.quiet.label">T1 quiet before T0 (ms)</span>
           <input id="cfg-quiet" type="number" min="0" max="1000" step="1" value="5" />
         </label>
+        <label><span data-i18n="cfg.target.label">Stop after N samples (0 = no limit)</span>
+          <input id="cfg-target" type="number" min="0" max="100000" step="100" value="0" />
+        </label>
       </div>
       <div class="row">
         <button id="btn-apply" disabled data-i18n="cfg.apply">Apply config</button>

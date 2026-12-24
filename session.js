@@ -52,6 +52,11 @@ let devInfo = { ver: null, hz: null, order: 0, stray: 0, bounce: 0,
 const LOSS_KEYS = ["fifo_full", "ring_ovf", "stall_t0", "stall_t1"];
 const devLoss = (d) => LOSS_KEYS.reduce((n, k) => n + (d[k] || 0), 0);
 let lossLogged = 0;        // perdas já avisadas no log (o STAT automático chega a cada 2 s)
+/* D4: parar sozinho após runTarget amostras válidas do eixo em teste (0 = sem
+   limite). Vem do campo cfg-target: lido no START e quando o campo muda. */
+let runTarget = 0;
+const targetAxis = () => (sessionCfg && sessionCfg.mode === "m" ? "motion" : "click");
+
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
 

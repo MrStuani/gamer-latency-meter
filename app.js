@@ -54,7 +54,7 @@ function refreshStats() {
   $("st-minmax").textContent = st ? fmtUs(st.min) + " / " + fmtUs(st.max) : "—";
   for (const p of ["p50", "p95", "p99"]) $("st-" + p).textContent = st ? fmtUs(st[p]) : "—";
   $("st-std").textContent   = st ? fmtUs(st.std) : "—";
-  $("st-count").textContent = st ? st.n : 0;
+  $("st-count").textContent = runTarget ? DATA[targetAxis()].length + " / " + runTarget : (st ? st.n : 0);
   const el = elapsedNow();
   $("st-elapsed").textContent = el ? fmtClock(el) : "0 s";
   $("st-seq").textContent   = stCounters.total;
@@ -107,6 +107,7 @@ async function openSession() {
   sessionCfg = deviceCfg;
   rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior; */
   rxAwaitStart = true;                /* o ACK reabre (rxOnReply, no parser) */
+  runTarget = targetSamples();
   try { await command("START", "START"); }
   catch (e) {
     /* Sem ACK o app considera a medição parada. O Pico pode ter começado (ACK
@@ -163,6 +164,21 @@ async function stopMeasurement() {
   if (!writer) return;
   try { await sendLine("STAT"); }
   catch (e) { log.e(I18N.t("log.noReply", { cmd: "STAT" }) + " " + e); }
+}
+
+/* D4: campo "parar após N amostras". Vazio, inválido ou negativo = sem limite. */
+function targetSamples() {
+  const v = Math.floor(Number($("cfg-target").value));
+  return Number.isFinite(v) && v > 0 ? Math.min(v, MAX_SAMPLES) : 0;
+}
+
+/* Chamado pelo parser na amostra N. Fecha a entrada na hora: os frames que
+   vierem na mesma leitura ficam de fora e a sessão tem N amostras exatas. */
+function targetReached() {
+  if (!running) return;
+  rxOpen = false;
+  log.m(I18N.t("log.autoStop", { n: runTarget }));
+  stopMeasurement();
 }
 
 /* ============================ sessões ============================ */
@@ -505,6 +521,11 @@ function bindUI() {
   EXPORT_KINDS.forEach((kind) => {
     const btn = $("btn-export-" + kind);
     if (btn) btn.onclick = () => exportReport(kind);
+  });
+  $("cfg-target").addEventListener("change", () => {
+    runTarget = targetSamples();
+    if (running && runTarget && DATA[targetAxis()].length >= runTarget) targetReached();
+    refreshStats();
   });
   $("btn-clear").onclick = () => {
     clearData();

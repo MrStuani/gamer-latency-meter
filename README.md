@@ -386,6 +386,11 @@ measurement; **T1 quiet** — a `T0` that comes less than `quiet_us` after a
 `T1` of the tested axis is reported as ORDER instead of pairing with a pulse
 from an earlier movement (continuous motion).
 
+**Stop after N samples** (app only, not sent to the meter): the app sends
+`STOP` by itself when the tested axis has N valid samples, and keeps exactly
+N even if more frames arrive in the same read. The samples tile shows
+`n / N`. 0 means no limit.
+
 ## Cost vs a commercial USB analyzer
 
 A purpose-built USB protocol analyzer (e.g. the Beagle&nbsp;USB&nbsp;480) answers
