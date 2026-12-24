@@ -73,6 +73,11 @@ static uint32_t hz_sys;
 static pair_t   P;                             /* pareamento + contadores (measure.c) */
 
 static volatile uint32_t st_fifo_full, st_ring_ovf;
+/* Perda de borda de verdade: RXSTALL do FDEBUG. Com push noblock, o PIO marca a
+   flag quando empurra para um FIFO cheio e o dado se perde (SDK 2.2.0,
+   regs/pio.h do RP2350). Conta as voltas do core 1 em que isso aconteceu, T0 e
+   T1 do eixo em teste separados. */
+static volatile uint32_t st_stall_t0, st_stall_t1;
 
 /* ---------------- ring core1 -> core0 ---------------- */
 static uint8_t ring[RING_N][FRAME_LEN];
@@ -133,6 +138,7 @@ static void hw_restart(bool enable) {
     sm_setup(SM_T0,  PIN_T0,        cfg.t0_rising);
     sm_setup(SM_CLK, PIN_T1_CLICK,  T1_RISING);
     sm_setup(SM_MOT, PIN_T1_MOTION, T1_RISING);
+    pio->fdebug = 0x7u << PIO_FDEBUG_RXSTALL_LSB;          /* W1C; pio_sm_init nao limpa */
 
     pair_restart(&P);
     if (enable) pio_enable_sm_mask_in_sync(pio, 0x7);    /* mesma base de tempo nas 3 SMs */
@@ -142,6 +148,7 @@ static void hw_restart(bool enable) {
 static void clear_stats(void) {
     pair_clear_stats(&P);
     st_fifo_full = st_ring_ovf = 0;
+    st_stall_t0 = st_stall_t1 = 0;
 }
 
 static void handle_cmds(uint32_t c) {
@@ -176,6 +183,13 @@ static void measure_loop(void) {
         uint off  = cfg.mode ? SM_CLK : SM_MOT;
 
         if (pio_sm_is_rx_fifo_full(pio, SM_T0)) st_fifo_full++;
+        uint32_t m0 = 1u << (PIO_FDEBUG_RXSTALL_LSB + SM_T0), m1 = 1u << (PIO_FDEBUG_RXSTALL_LSB + t1sm);
+        uint32_t fd = pio->fdebug & (m0 | m1);
+        if (fd) {
+            if (fd & m0) st_stall_t0++;
+            if (fd & m1) st_stall_t1++;
+            pio->fdebug = fd;                                /* W1C */
+        }
         while (!pio_sm_is_rx_fifo_empty(pio, SM_T0))  pair_t0(&P, ~pio_sm_get(pio, SM_T0), time_us_32());   /* T0 primeiro */
         while (!pio_sm_is_rx_fifo_empty(pio, t1sm))   pair_t1(&P, ~pio_sm_get(pio, t1sm));    /* ~X = contagem crescente */
         while (!pio_sm_is_rx_fifo_empty(pio, off))    (void)pio_sm_get(pio, off);             /* eixo nao testado */
@@ -190,7 +204,7 @@ static void usb_write(const void *p, int n) {
 }
 
 static void reply(const char *fmt, ...) {
-    char b[200];
+    char b[PROTO_MAX_PAYLOAD + 1];     /* o #STAT com tudo no maximo tem 216 */
     uint8_t pkt[PROTO_MAX_PACKET];
     va_list ap; va_start(ap, fmt);
     int n = vsnprintf(b, sizeof b, fmt, ap);
@@ -201,11 +215,12 @@ static void reply(const char *fmt, ...) {
 }
 
 static void send_stat(void) {
-    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu hz=%lu",
+    reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu"
+          " stall_t0=%lu stall_t1=%lu hz=%lu",
           g_running, cfg.mode ? 'm' : 'c',
           (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
           (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
-          (unsigned long)hz_sys);
+          (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, (unsigned long)hz_sys);
 }
 
 static void handle_line(char *s) {

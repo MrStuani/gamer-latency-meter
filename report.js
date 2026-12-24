@@ -237,14 +237,23 @@ const Report = (() => {
       drops: cnt.drops || 0,
       order: dev.order || 0,
       stray: dev.stray || 0,
+      bounce: dev.bounce || 0,
       lost: cnt.lost || 0,
-      corrupt: cnt.corrupt || 0
+      corrupt: cnt.corrupt || 0,
+      fifo_full: dev.fifo_full || 0,
+      ring_ovf: dev.ring_ovf || 0,
+      stall_t0: dev.stall_t0 || 0,
+      stall_t1: dev.stall_t1 || 0
     };
+    const LOSS = ["fifo_full", "ring_ovf", "stall_t0", "stall_t1"];
+    const lossLine = LOSS.map((k) => k + ": " + counters[k]).join("  \u00b7  ");
+    if (LOSS.some((k) => counters[k] > 0)) warnings.unshift(label("rep.lossAlert"));
     const discarded = [
       [label("rep.timeouts"), counters.timeouts],
       [label("rep.drops"), counters.drops],
       [label("rep.order"), counters.order],
       [label("rep.stray"), counters.stray],
+      [label("rep.bounce"), counters.bounce],
       [label("rep.lost"), counters.lost],
       [label("rep.corrupt"), counters.corrupt]
     ];
@@ -259,7 +268,7 @@ const Report = (() => {
       session: ctx.sessionName || null,
       cfg: c,
       cfgLines: configLines(c),
-      discarded, warnings,
+      discarded, warnings, lossLine,
       discardLine: discarded.map(([k, v]) => k + ": " + v).join("  \u00b7  "),
       sampleLine: axes.map((x) => shortAxis(x.label) + " " + (x.stats ? x.stats.n : 0)).join("  \u00b7  ")
     };
@@ -294,6 +303,7 @@ const Report = (() => {
     L.push("");
     L.push(pad(label("rep.samples"), a.sampleLine, w));
     L.push(pad(label("rep.discarded"), a.discardLine, w));
+    L.push(pad(label("rep.devLoss"), a.lossLine, w));
     for (const x of a.warnings) L.push("  \u26a0 " + x);
 
     for (const x of a.axes) {
@@ -336,6 +346,7 @@ const Report = (() => {
     L.push("");
     L.push("- **" + label("rep.samples") + ":** " + a.sampleLine);
     L.push("- **" + label("rep.discarded") + ":** " + a.discardLine);
+    L.push("- **" + label("rep.devLoss") + ":** " + a.lossLine);
     for (const x of a.warnings) L.push("", "> \u26a0 " + x);
 
     for (const x of a.axes) {
@@ -368,6 +379,7 @@ const Report = (() => {
     L.push(note(label("rep.config"), a.cfgLines.map(([k, v]) => k + "=" + v).join(" | ")));
     L.push(note(label("rep.elapsed"), clock(a.elapsed)));
     L.push(note(label("rep.discarded"), a.discardLine.replace(/\s*·\s*/g, " · ")));
+    L.push(note(label("rep.devLoss"), a.lossLine.replace(/\s*·\s*/g, " · ")));
     for (const x of a.warnings) L.push(("# \u26a0 " + x).replace(/"/g, "'"));
     for (const x of a.axes) {
       L.push("", note(label("rep.col.axis"), x.label + " (" + label("rep.unit") + ": " + x.unit.label + ")"));
@@ -404,7 +416,8 @@ const Report = (() => {
         rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null
       },
       counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
-                  lost: k.lost, corrupt: k.corrupt },
+                  bounce: k.bounce, lost: k.lost, corrupt: k.corrupt,
+                  fifo_full: k.fifo_full, ring_ovf: k.ring_ovf, stall_t0: k.stall_t0, stall_t1: k.stall_t1 },
       warnings: a.warnings,
       axes: {}
     };

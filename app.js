@@ -59,12 +59,13 @@ function refreshStats() {
   $("st-elapsed").textContent = el ? fmtClock(el) : "0 s";
   $("st-seq").textContent   = stCounters.total;
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
+  $("st-devloss").textContent = (devInfo.bounce || 0) + " / " + devLoss(devInfo);
   showDataWarnings();
 }
 
-/* Avisos que mudam a leitura do resultado (corte de amostras), na tela. */
+/* Avisos que mudam a leitura do resultado (borda perdida, corte), na tela. */
 function dataWarnings() {
-  const w = [];
+  const w = devLoss(devInfo) > 0 ? [I18N.t("rep.lossAlert")] : [];
   for (const axis of ["click", "motion"]) {
     const n = stCounters["cut_" + axis];
     if (n) w.push(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c") + ": " + I18N.t("rep.cut", { n }));

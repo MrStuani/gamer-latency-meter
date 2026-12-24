@@ -202,6 +202,25 @@ const MS = 1000000;   // 1 ms em ns
   A.feed("#STAT run=1 mode=c ok=1 timeouts=0 drops=0 order=0 stray=0 bounce=3 fifo_full=1 ring_ovf=2 hz=150000000");
   ok("B5 STAT automático repetido não repete o alerta", A.logs().filter((l) => l.cls === "e").length === nErr, A.logs().slice(0, 3));
 
+  A.get("refreshStats()");
+  const warn = A.cache.get("data-warn");
+  ok("B5 alerta na tela", !warn.classList.contains("hidden") && String(warn.textContent).includes(alert), String(warn.textContent));
+  const tile = String(A.get('$("st-devloss").textContent'));
+  ok("B5 tile mostra repique e perdas", tile === "3 / 3", tile);
+
+  /* STAT automático com o START pendente ainda traz os contadores da medição anterior */
+  const P = createApp();
+  await P.startOk();
+  const pp = P.click("btn-start");
+  await P.tick(); P.feed(P.confAck());
+  await P.tick();
+  P.feed("#STAT run=1 mode=c ok=9 timeouts=0 drops=0 order=5 stray=0 bounce=0 fifo_full=0 ring_ovf=7 hz=150000000");
+  P.feed("#ACK START");
+  await pp;
+  ok("B5 STAT com START pendente não vai para a sessão nova", P.get("devInfo.ring_ovf") === 0 && P.get("devInfo.order") === 0,
+     P.get("devInfo"));
+  P.dispose();
+
   /* sem perda: sem alerta */
   const Z = createApp();
   await Z.startOk();

@@ -36,7 +36,12 @@ function rxOnReply(t) {
     rxOpen = false;
   }
 }
-let devInfo = { ver: null, hz: null, order: 0, stray: 0 };
+let devInfo = { ver: null, hz: null, order: 0, stray: 0, bounce: 0,
+                fifo_full: 0, ring_ovf: 0, stall_t0: 0, stall_t1: 0 };
+/* Contadores do #STAT que indicam borda perdida no medidor (protocol.md). */
+const LOSS_KEYS = ["fifo_full", "ring_ovf", "stall_t0", "stall_t1"];
+const devLoss = (d) => LOSS_KEYS.reduce((n, k) => n + (d[k] || 0), 0);
+let lossLogged = 0;        // perdas já avisadas no log (o STAT automático chega a cada 2 s)
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
 
@@ -147,7 +152,9 @@ function clearData() {
   DATA.click.length = 0; DATA.motion.length = 0;
   stCounters = emptyCounters();
   lastSeq = 0;
-  devInfo.order = 0; devInfo.stray = 0;
+  devInfo.order = 0; devInfo.stray = 0; devInfo.bounce = 0;
+  for (const k of LOSS_KEYS) devInfo[k] = 0;
+  lossLogged = 0;
 }
 
 /* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa

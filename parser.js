@@ -72,13 +72,21 @@ function handleText(t) {
   settleReply(t);
 }
 
+const STAT_COUNTERS = ["order", "stray", "bounce", ...LOSS_KEYS];
+
 function parseStat(t) {
   const re = /(\w+)=(\S+)/g;
   let m;
   while ((m = re.exec(t)) !== null) {
     if (m[1] === "hz") devInfo.hz = Number(m[2]) || null;
-    else if (m[1] === "order") devInfo.order = Number(m[2]) || 0;
-    else if (m[1] === "stray") devInfo.stray = Number(m[2]) || 0;
+    /* Com o START pendente, os contadores ainda são da medição anterior. */
+    else if (STAT_COUNTERS.includes(m[1]) && !rxAwaitStart) devInfo[m[1]] = Number(m[2]) || 0;
+  }
+  /* Borda perdida no medidor: avisa uma vez por aumento, não a cada STAT. */
+  const loss = devLoss(devInfo);
+  if (loss > lossLogged) {
+    lossLogged = loss;
+    log.e(I18N.t("rep.lossAlert") + " (" + LOSS_KEYS.map((k) => k + "=" + devInfo[k]).join(" ") + ")");
   }
 }
 
