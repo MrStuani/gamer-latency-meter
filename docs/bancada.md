@@ -1,0 +1,179 @@
+# Roteiro de bancada — o que só a placa responde
+
+Tudo o que mudou na revisão (fases A a E) passa nos testes no PC e compila,
+mas **nada foi validado em hardware**. Este roteiro lista o que conferir, o
+resultado esperado e o espaço para anotar.
+
+**Antes de começar**
+
+- **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
+  "depois" é o branch `revisao` (CH32 `v1.1.0`, Pico `v2.1.0`). Anote a
+  versão de cada medida: o log de boot do CH32 mostra a versão e o modo; o app
+  mostra o `#VER` do Pico.
+- **Não compare medidas de antes e de depois do patch entre si.** O patch muda
+  a fase do poll em relação ao SOF, então o valor absoluto muda por
+  construção. Compare só dentro do mesmo firmware.
+- **T0:** solenoide batendo na fita condutiva (borda limpa, como uma chave). A
+  latência do app inclui o curso do botão. Use a mesma montagem em todos os
+  itens e não mexa na fita entre medidas que serão comparadas.
+- **Osciloscópio de 1 canal.** Os atrasos entre dois sinais (item 5) são
+  medidos pelo próprio Pico, que é um medidor de 2 canais com ~13 ns.
+- No app, preencha o campo **O que foi medido** (mouse, firmware, polling,
+  tradutor). Use **Parar após N amostras** (500), exporte cada sessão em JSON
+  (**Exportar sessão**) e guarde os arquivos junto deste roteiro.
+
+---
+
+## 1. O log mostra `[poll] locked to SOF`? (A1)
+
+**Como.** Abra a porta CDC do CH32 (115200) e ligue o mouse. Depois da
+enumeração deve aparecer:
+
+```
+ch32v307-usbhid-latency v1.1.0
+Clk: 144 MHz, poll mode: bInterval (like a PC)
+...
+[poll] locked to SOF (HS, 125us), mode=bInterval bInterval=1 -> every 125 us
+```
+
+Repita com 3 mouses diferentes e ligando de novo 5 vezes.
+
+**Esperado.** `locked to SOF` todas as vezes. Durante 10 minutos de medição,
+nenhum `[poll] warn: phase lost`.
+
+| Mouse | HS/FS/LS | Linha `[poll]` (copie) | `phase lost` em 10 min? |
+|---|---|---|---|
+| | | | |
+| | | | |
+| | | | |
+
+## 2. Cinco religadas do CH32, 500 cliques cada, antes e depois (A1)
+
+**Como.** Com o mesmo mouse e a mesma fita: desligue e ligue o CH32 (o mouse
+fica plugado nele), meça 500 cliques e anote a mediana. Faça isso 5 vezes com
+o firmware "antes" e 5 com o "depois".
+
+**Esperado.** Com o "depois", as 5 medianas ficam mais próximas entre si: a
+fase do poll não muda mais a cada boot. A dispersão entre religadas deve
+cair; o valor absoluto pode mudar.
+
+| Religada | Antes: mediana (µs) | Antes: p95 | Depois: mediana (µs) | Depois: p95 |
+|---|---|---|---|---|
+| 1 | | | | |
+| 2 | | | | |
+| 3 | | | | |
+| 4 | | | | |
+| 5 | | | | |
+| **amplitude (máx − mín das medianas)** | | | | |
+
+## 3. Mouse de 1 kHz nos modos `bInterval` e 8 kHz (A2)
+
+**Como.** Use um mouse Full Speed de 1 kHz (ou um High Speed com
+`bInterval` > 1). Compile o CH32 normal e com `make POLL=8k`. No 8k, o FS
+continua a 1 kHz desde o C2; só o HS vai a 8 kHz.
+
+**Esperado.** No `bInterval`, a linha `[poll]` diz `every 1000 us` para FS.
+Com um HS de `bInterval` 4, o `bInterval` dá 1000 µs e o 8k dá 125 µs, e a
+latência média no 8k deve cair perto de meio período (~0,44 ms).
+
+| Mouse | Modo | Linha `[poll]` | Mediana (µs) | p95 | p99 |
+|---|---|---|---|---|---|
+| | bInterval | | | | |
+| | 8k | | | | |
+
+## 4. Largura de PA2: a ISR cabe nos 125 µs com folga?
+
+**Como.** Ponta do osciloscópio em PA2 (alterna a cada ISR de poll). Meça a
+largura do pulso com o mouse parado, em movimento contínuo e clicando. Repita
+com um mouse LS ou FS, onde a espera pelo IN é maior (C2).
+
+**Esperado.** HS: bem abaixo de 125 µs, na casa de dezenas de µs no pior
+caso. LS: até ~200 µs, mas a ISR roda só a cada 1 ms. Nenhum caso acima de
+250 µs.
+
+| Mouse / velocidade | Parado (µs) | Movendo (µs) | Clicando (µs) | Pior visto (µs) |
+|---|---|---|---|---|
+| | | | | |
+| | | | | |
+
+## 5. Atraso de PA2 até PA0 e até PA1 (calibração do absoluto)
+
+O PA2 sobe no início de cada ISR de poll e desce no fim. Então o atraso
+"início da ISR → borda de saída" é a distância entre a subida de PA2 e a
+subida de PA0 (clique) ou de PA1 (movimento) na mesma ISR.
+
+**Como (com o Pico, já que o osciloscópio tem 1 canal).** Ligue PA2 → GP2 (T0)
+e PA0 → GP3 (T1_CLICK), com o T0 de verdade desconectado. No app: T0 sem pull
+e borda de subida, holdoff = 0, repouso = 0, silêncio = 0. Clique algumas
+centenas de vezes. Repita com PA1 → GP4 e o eixo de movimento.
+
+Cada ISR gera um T0, e o T0 seguinte descarta o anterior (DROPPED). A amostra
+válida é a da última ISR antes da borda, a que gerou o clique. **Custo:** um
+frame DROPPED por ISR, 1000/s com um mouse a 1 kHz e 8000/s a 8 kHz. Prefira
+um mouse a 1 kHz. Se o log do app ficar lento, ou se `ring_ovf` subir no
+STAT, o método não serve para aquele mouse. Esse procedimento ainda não foi
+testado. A alternativa é um osciloscópio de 2 canais (disparo em PA2,
+medição até PA0).
+
+**Esperado.** Alguns µs, quase constantes: é o custo fixo entre a ISR receber
+o report e a borda sair. É esse valor que se subtrai para ter o absoluto.
+
+| Caminho | Mediana | mín | máx | n | Mouse / polling |
+|---|---|---|---|---|---|
+| PA2 → PA0 (clique) | | | | | |
+| PA2 → PA1 (movimento) | | | | | |
+
+## 6. Mouse Low Speed e Full Speed (C2)
+
+**Como.** Ligue um mouse antigo Low Speed (1,5 Mbps) e um Full Speed. Confira
+no log a velocidade, o período e o `layout`; meça 500 cliques e um pouco de
+movimento.
+
+**Esperado.** Os dois enumeram, medem clique e movimento, e não aparecem erros
+de transferência em série no log (antes do C2, os polls LS eram abortados aos
+32 µs). Se o log mostrar `!!! WARNING: GUESSED LAYOUT !!!`, anote o mouse: o
+descritor dele não foi entendido (C4).
+
+| Mouse | Velocidade no log | Período | Layout ok? | Mediana clique (µs) | Movimento ok? |
+|---|---|---|---|---|---|
+| | LS | | | | |
+| | FS | | | | |
+
+## 7. A contra A: o piso da comparação (D1)
+
+**Como.** Um mouse só. Meça 500 cliques, tire o mouse do CH32 e recoloque,
+ligue o CH32 de novo e meça mais 500. Repita até ter 5 sessões. Preencha o
+campo Mouse igual nas 5. No app, compare a sessão 1 com cada uma das outras,
+**sem** juntar sessões, e anote |B − A|. Depois aperte **Usar |B − A| como
+piso** na maior delas.
+
+**Esperado.** O veredito deve ser "empate" na maioria. Se não for, a montagem
+desloca mais que o intervalo de uma sessão só, e é exatamente o caso que o
+aviso de "uma sessão de cada lado" descreve. O maior |B − A| é o piso: entre
+dois mouses, uma diferença menor que ele não quer dizer nada.
+
+| Par | B − A (µs) | Intervalo 95% | Veredito |
+|---|---|---|---|
+| 1 × 2 | | | |
+| 1 × 3 | | | |
+| 1 × 4 | | | |
+| 1 × 5 | | | |
+| **piso escolhido** | | | |
+
+---
+
+## Outros pontos da revisão para olhar na bancada
+
+- **Comando `BTN` (C5).** Na CDC do CH32, `BTN 2` faz só o botão direito
+  medir; com o botão esquerdo preso, um clique no direito ainda gera T1.
+  `BTN any` volta ao padrão.
+- **Fila de comandos do Pico (E3).** Mande `START` e `STOP` colados numa linha
+  só (`START\nSTOP\n` pelo terminal): a medição deve terminar parada.
+- **Pull-down em GP3/GP4 (E5).** Com o CH32 desligado, nenhum T1 deve
+  aparecer em 1 minuto de `START`.
+- **Pico comum (RP2040, E4).** Se tiver um, o mesmo roteiro do item 7 basta
+  para saber se ele mede igual (resolução de 16 ns).
+- **Prioridade da interrupção da CDC do CH32.** Não foi conferida. Se a
+  largura de PA2 (item 4) variar muito com o terminal CDC aberto e
+  recebendo log, a interrupção do USB device pode estar atrasando a ISR de
+  poll.
