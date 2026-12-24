@@ -881,6 +881,24 @@ static void Poll_Check(void)
 }
 
 /******************************************************************************/
+/* Main loop pace: 10 ms counted on g_ticks (TIM3, 8 per ms), not on SysTick.
+   Delay_Ms is left to the enumeration, when the ISR does not transfer. A late
+   loop (enumeration, Poll_Sync) starts a fresh period instead of catching up. */
+#define LOOP_TICKS  80u
+
+static void Loop_Wait(void)
+{
+    static uint32_t next = 0;
+    uint32_t now = g_ticks;
+
+    if ((uint32_t)(now - next) < 0x80000000u && (uint32_t)(now - next) > LOOP_TICKS)
+        next = now;                 /* far behind: do not run a burst of loops */
+    next += LOOP_TICKS;
+    while ((int32_t)(g_ticks - next) < 0)
+        ;
+}
+
+/******************************************************************************/
 /* Commands from the PC over the CDC, one per line. */
 static void Cmd_Handle(const char *line)
 {
@@ -1039,7 +1057,7 @@ int main(void)
         Poll_Check();
         Cmd_Poll();
 
-        Delay_Ms(10);
+        Loop_Wait();
         CDC_Flush();
 
 #if HID_CDC_DIAG

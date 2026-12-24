@@ -91,6 +91,7 @@ extern __attribute__((aligned(4))) uint8_t  USBHS_TX_Buf[ ];
 /* Function Declaration */
 extern void USBHS_RCC_Init( void );
 extern void USBHS_Host_Init( FunctionalState sta );
+extern volatile uint16_t USBHSH_IsrWaitUs;   /* poll-path IN wait, us (TIM4) */
 extern uint8_t USBHSH_CheckRootHubPortStatus( uint8_t dev_sta );
 extern uint8_t USBHSH_CheckRootHubPortEnable( void );
 extern uint8_t USBHSH_CheckRootHubPortSpeed( void );

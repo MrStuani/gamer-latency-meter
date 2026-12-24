@@ -77,10 +77,9 @@ extern "C" {
 #define DEF_BUS_RESET_TIME          11
 #define DEF_RE_ATTACH_TIMEOUT       100
 #define DEF_WAIT_USB_TRANSFER_CNT   1000
-/* Pior caso aceitável de espera por uma transferência dentro da ISR de 8kHz
-   (125µs). Se o device não completar neste tempo, a ISR aborta o poll e volta
-   em vez de travar vários ciclos. */
-#define DEF_ISR_TRANSFER_WAIT_CNT   32
+/* Worst-case wait, in us (TIM4), for an IN inside the poll ISR. If the device
+   does not complete in time the ISR drops the poll instead of stalling. */
+#define DEF_ISR_TRANSFER_WAIT_US    32
 #define DEF_CTRL_TRANS_TIMEOVER_CNT 200000/20
 
 /******************************************************************************/

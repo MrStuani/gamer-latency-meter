@@ -265,6 +265,12 @@ uint8_t USBHSH_EnableRootHubPort( uint8_t *pspeed )
  *
  * @return  USB transfer result.
  */
+/* Longest wait, in us, for an IN on the poll path (timeout == 0), counted on
+   TIM4 (free-running 1 us clock started by main before TIM3). The poll ISR
+   never touches SysTick: Delay_Us there reprogrammed the timer the main loop
+   was waiting on (Delay_Ms) and cut its waits short. */
+volatile uint16_t USBHSH_IsrWaitUs = DEF_ISR_TRANSFER_WAIT_US;
+
 uint8_t USBHSH_Transact( uint8_t endp_pid, uint8_t endp_tog, uint32_t timeout )
 {
     uint8_t   r, trans_retry;
@@ -276,7 +282,7 @@ uint8_t USBHSH_Transact( uint8_t endp_pid, uint8_t endp_tog, uint32_t timeout )
      * Limita a espera e executa uma única tentativa; o próximo ciclo de 8kHz
      * tenta de novo. O caminho de control transfer (timeout != 0) mantém o
      * comportamento original (wait + retries + NAK retry). */
-    uint16_t wait_cnt  = ( timeout == 0 ) ? DEF_ISR_TRANSFER_WAIT_CNT : DEF_WAIT_USB_TRANSFER_CNT;
+    uint16_t wait_cnt  = DEF_WAIT_USB_TRANSFER_CNT;
     uint8_t  retry_max = ( timeout == 0 ) ? 1u : 10u;
 
     USBHSH->HOST_TX_CTRL = USBHSH->HOST_RX_CTRL = endp_tog;
@@ -285,7 +291,16 @@ uint8_t USBHSH_Transact( uint8_t endp_pid, uint8_t endp_tog, uint32_t timeout )
     {
         USBHSH->HOST_EP_PID = endp_pid; // Specify token PID and endpoint number
         USBHSH->INT_FG = USBHS_UIF_TRANSFER; // Allow transfer 
-        for( i = wait_cnt; ( i != 0 ) && ( ( USBHSH->INT_FG & USBHS_UIF_TRANSFER ) == 0 ); i-- )
+        if( timeout == 0 )
+        {
+            uint16_t t0 = (uint16_t)TIM4->CNT, lim = USBHSH_IsrWaitUs;
+            while( ( ( USBHSH->INT_FG & USBHS_UIF_TRANSFER ) == 0 ) &&
+                   ( (uint16_t)( (uint16_t)TIM4->CNT - t0 ) < lim ) )
+            {
+                ;
+            }
+        }
+        else for( i = wait_cnt; ( i != 0 ) && ( ( USBHSH->INT_FG & USBHS_UIF_TRANSFER ) == 0 ); i-- )
         {
             Delay_Us( 1 ); // Delay for USB transfer                                                  
         }
@@ -355,6 +370,10 @@ uint8_t USBHSH_Transact( uint8_t endp_pid, uint8_t endp_tog, uint32_t timeout )
                 default:
                     return ERR_USB_UNKNOWN;
             }
+        }
+        if( timeout == 0 )
+        {
+            return ERR_USB_TRANSFER;   /* poll path: one try, no SysTick delay */
         }
         Delay_Us( 20 );
         
