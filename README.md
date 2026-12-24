@@ -285,6 +285,14 @@ $env:WCH_TOOLCHAIN = "C:\MounRiver_Studio2\resources\app\resources\win32\compone
 make WCH_TOOLCHAIN="<folder>"       # same build with GNU make
 ```
 
+**Compile check with a stock GCC** (what CI does, with the xPack
+`riscv-none-embed-gcc` 8.3.0-2.3): `make STOCK=1` or `.\build.ps1 -Stock`.
+The handlers then use the standard `interrupt("machine")` instead of the WCH
+attribute (`src/wch_irq.h`). That build catches compile errors; **do not flash
+it** — the official binary is the WCH/MounRiver one. Every build passes
+`-Werror=attributes`, so a stock GCC without `STOCK=1` stops with an error
+instead of ignoring the WCH attribute and producing broken interrupt handlers.
+
 **In MounRiver Studio 2:** *File → Open Project* (or *Load Project*) and pick
 `firmware-ch32v307/` (it holds `.project`/`.cproject`). Build with the hammer;
 the output is `firmware-ch32v307/obj/ch32v307-usbhid-latency.hex`, and the

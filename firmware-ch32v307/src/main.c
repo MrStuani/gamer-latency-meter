@@ -13,6 +13,7 @@
  */
 
 #include "usb_host_config.h"
+#include "wch_irq.h"
 #include "hid_report_parser.h"
 #include "poll_sched.h"
 #include "click.h"
@@ -221,7 +222,7 @@ static void TIM3_Init_8KHz(void)
 
 /******************************************************************************/
 /* TIM3 ISR — The critical path (~16us of 125us available) */
-void TIM3_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void TIM3_IRQHandler(void) WCH_IRQ;
 void TIM3_IRQHandler(void)
 {
     if (TIM_GetITStatus(TIM3, TIM_IT_Update) == RESET) return;

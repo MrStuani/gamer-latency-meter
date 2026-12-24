@@ -10,6 +10,7 @@
 *******************************************************************************/
 
 #include "ch32v30x_usbfs_device.h"
+#include "wch_irq.h"
 
 /*******************************************************************************/
 /* Variable Definition */
@@ -56,7 +57,7 @@ static uint8_t s_cdc_rx_buf[ CDC_RX_BUF_SIZE ];
 /******************************************************************************
  * Interrupt Service Routine Declaration
  ******************************************************************************/
-void USBFS_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void USBFS_IRQHandler(void) WCH_IRQ;
 
 /*********************************************************************
  * @fn      USBFS_RCC_Init

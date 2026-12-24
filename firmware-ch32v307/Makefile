@@ -1,5 +1,7 @@
 # Toolchain: the WCH GCC that ships with MounRiver Studio (riscv-none-embed-gcc 8;
-# a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute).
+# a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute, see
+# src/wch_irq.h). For a compile check with a stock GCC (CI uses the xPack
+# riscv-none-embed-gcc 8.3.0-2.3):  make STOCK=1  — not a build to flash.
 # Point WCH_TOOLCHAIN at its "RISC-V Embedded GCC" folder, either as an
 # environment variable or on the command line:
 #   make WCH_TOOLCHAIN="C:/MounRiver/.../Toolchain/RISC-V Embedded GCC"
@@ -20,6 +22,9 @@ DEFS    = -DCH32V30x_D8C -DCDC_PRINT
 ifeq ($(POLL),8k)
   DEFS += -DPOLL_LIKE_PC=0
 endif
+ifeq ($(STOCK),1)
+  DEFS += -DSTOCK_GCC
+endif
 MCU     = -march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore
 OPT     = -O2 -g
 
@@ -32,7 +37,7 @@ INCLUDES = \
 	-IEVT_Support/Peripheral/inc
 
 CFLAGS  = $(MCU) $(DEFS) $(INCLUDES) $(OPT) \
-	-Wall -Wno-unused-variable -Wno-unused-function \
+	-Wall -Wno-unused-variable -Wno-unused-function -Werror=attributes \
 	-fdata-sections -ffunction-sections
 
 ASFLAGS = $(MCU) $(DEFS) $(INCLUDES) -Wall -fdata-sections -ffunction-sections
@@ -100,5 +105,10 @@ $(TARGET).bin: $(TARGET).elf
 size: $(TARGET).elf
 	$(SIZE) $<
 
+CLEAN_FILES = $(OBJ) $(TARGET).elf $(TARGET).hex $(TARGET).bin $(TARGET).map
 clean:
-	del /Q /F $(OBJ) $(TARGET).elf $(TARGET).hex $(TARGET).bin $(TARGET).map 2>nul
+ifeq ($(OS),Windows_NT)
+	-del /Q /F $(subst /,\,$(CLEAN_FILES)) 2>nul
+else
+	rm -f $(CLEAN_FILES)
+endif

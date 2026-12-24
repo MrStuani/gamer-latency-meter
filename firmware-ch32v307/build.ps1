@@ -2,6 +2,9 @@
 # Usage: .\build.ps1                       (compile)
 #        .\build.ps1 clean                 (clean build artifacts)
 #        .\build.ps1 -Toolchain "<path>"   (toolchain folder, see below)
+#        .\build.ps1 -Stock                (compile check with a stock RISC-V GCC,
+#                                           e.g. the xPack 8.3.0-2.3; not for flashing,
+#                                           see src/wch_irq.h)
 #
 # Toolchain: the WCH GCC that ships with MounRiver Studio (riscv-none-embed-gcc 8;
 # a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute). Give its
@@ -10,7 +13,8 @@
 
 param(
     [Parameter(Position = 0)][string]$Action = "build",
-    [string]$Toolchain = $env:WCH_TOOLCHAIN
+    [string]$Toolchain = $env:WCH_TOOLCHAIN,
+    [switch]$Stock
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +45,7 @@ $TARGET = "ch32v307-usbhid-latency"
 
 # Flags
 $DEFS   = "-DCH32V30x_D8C -DCDC_PRINT"
+if ($Stock) { $DEFS += " -DSTOCK_GCC" }
 $MCU    = "-march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore"
 $OPT    = "-O2 -g"
 
@@ -53,7 +58,7 @@ $INCLUDES = @(
     "-IEVT_Support/Peripheral/inc"
 ) -join " "
 
-$CFLAGS = "$MCU $DEFS $INCLUDES $OPT -Wall -Wno-unused-variable -Wno-unused-function -fdata-sections -ffunction-sections"
+$CFLAGS = "$MCU $DEFS $INCLUDES $OPT -Wall -Wno-unused-variable -Wno-unused-function -Werror=attributes -fdata-sections -ffunction-sections"
 $ASFLAGS = "$MCU $DEFS $INCLUDES -Wall -fdata-sections -ffunction-sections"
 
 $LDSCRIPT = "EVT_Support\Ld\Link.ld"
