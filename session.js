@@ -62,13 +62,16 @@ let sessionCfg = null;     // configuração confirmada da medição atual/últi
 const MAX_SESSIONS = 20;
 const sessions = [];       // sessões guardadas, a mais antiga primeiro
 let sessionSeq = 0;
-let currentSession = { id: ++sessionSeq, name: "" };   // nome/id da medição atual
+/* meta = o que foi medido (Report.META_KEYS): mouse, firmware, polling... */
+const emptyMeta = () => Report.META_KEYS.reduce((o, k) => { o[k] = ""; return o; }, {});
+let currentSession = { id: ++sessionSeq, name: "", meta: emptyMeta() };   // a medição atual
 
 const sessionName = (s) => s.name || I18N.t("sess.default", { n: s.id });
 
 /* A medição atual no mesmo formato das guardadas (com referências vivas). */
 function liveSession() {
-  return { id: currentSession.id, name: currentSession.name, startedAt, elapsedMs: elapsedNow(),
+  return { id: currentSession.id, name: currentSession.name, meta: currentSession.meta,
+           startedAt, elapsedMs: elapsedNow(),
            cfg: sessionCfg, data: DATA, counters: stCounters, dev: devInfo, current: true };
 }
 
@@ -84,17 +87,28 @@ function archiveSession() {
     s.data = { click: DATA.click.slice(), motion: DATA.motion.slice() };
     s.counters = { ...stCounters };
     s.dev = { ...devInfo };
+    s.meta = { ...currentSession.meta };
     sessions.push(s);
     if (sessions.length > MAX_SESSIONS) {
       sessions.splice(0, sessions.length - MAX_SESSIONS);
       log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
     }
-    currentSession = { id: ++sessionSeq, name: "" };
+    /* a próxima medição costuma ser do mesmo mouse: herda os campos (cópia) */
+    currentSession = { id: ++sessionSeq, name: "", meta: { ...currentSession.meta } };
   }
 }
 
 function findSession(id) {
   return id === currentSession.id ? liveSession() : sessions.find((s) => s.id === id) || null;
+}
+
+/* Muda um campo do que foi medido. false = campo desconhecido ou sessão inexistente. */
+function setSessionMeta(id, key, value) {
+  if (!Report.META_KEYS.includes(key)) return false;
+  const s = id === currentSession.id ? currentSession : sessions.find((x) => x.id === id);
+  if (!s) return false;
+  s.meta[key] = Report.metaClean(value);
+  return true;
 }
 
 function renameSession(id, name) {
@@ -178,6 +192,7 @@ function reportContext() {
     config: sessionCfg || readConfig(),
     dev: devInfo,
     elapsedMs: elapsedNow(),
-    sessionName: sessionName(currentSession)
+    sessionName: sessionName(currentSession),
+    meta: currentSession.meta
   };
 }

@@ -147,7 +147,7 @@ mean · p95 · p99 · max · std deviation**, a **distribution histogram**, and 
 | `latency_*.txt` | Read it, paste it into an issue/forum. ASCII histogram, boxed sections. |
 | `latency_*.md` | Same numbers as Markdown tables, ready for a GitHub issue. |
 | `latency_*.csv` | One block per axis: metadata on `#` lines, then a data block with `"sample","seq","latency_us"` (or `latency_ms` — the unit is chosen per axis from its median and stated in the metadata). UTF-8 BOM so Excel reads it. |
-| `latency_*.json` | Machine-readable: `schema: gamer-latency-meter/report@1`, `stats` in exact nanoseconds, plus a `display` object with the same values pre-formatted. |
+| `latency_*.json` | Machine-readable: `schema: gamer-latency-meter/report@2`, `stats` in exact nanoseconds, plus a `display` object with the same values pre-formatted, and `meta`: what was measured (mouse, its firmware, polling rate, switch mode, where T0 was taken, translator firmware/mode, a note), filled in under **Sessions**. `report@2` is `report@1` plus `meta`. |
 
 The filename prefix follows the UI language (`latency_…` / `latencia_…`).
 

@@ -40,6 +40,13 @@ const REP_DEFAULTS = {
   "rep.corrupt": "corrupted",
   "rep.unknown": "unknown",
   "rep.col.axis": "axis",
+  "what.mouse": "Mouse",
+  "what.mouseFirmware": "Mouse firmware",
+  "what.polling": "Polling rate",
+  "what.switchMode": "Switch mode",
+  "what.t0Source": "T0 taken from",
+  "what.translator": "Translator firmware / mode",
+  "what.note": "Note",
 
   "cfg.t0pull.label": "T0 pull / physical",
   "cfg.t0pull.f": "float (no pull)",
@@ -60,6 +67,15 @@ const REP_DEFAULTS = {
 const Report = (() => {
   const US_DIV = 1000, MS_DIV = 1e6, NO = "\u2014", RULE = 60, BINS = 20, WORST = 20, BAR = 30;
   const EXT = { txt: "txt", md: "md", csv: "csv", json: "json" };
+  /* O que foi medido (D3): texto livre, tudo opcional. Chave do JSON -> rótulo. */
+  const META = [["mouse", "what.mouse"], ["mouse_firmware", "what.mouseFirmware"],
+                ["polling", "what.polling"], ["switch_mode", "what.switchMode"],
+                ["t0_source", "what.t0Source"], ["translator", "what.translator"],
+                ["note", "what.note"]];
+  const META_KEYS = META.map(([k]) => k);
+  const META_MAX = 200;
+  /* Texto de um campo: uma linha, sem espaços nas pontas, no máximo META_MAX. */
+  const metaClean = (v) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, META_MAX);
   const MIME = {
     txt: "text/plain;charset=utf-8",
     md: "text/markdown;charset=utf-8",
@@ -266,6 +282,9 @@ const Report = (() => {
       resolution: dev.hz ? 2e9 / dev.hz : null,
       elapsed: ctx.elapsedMs || 0,
       session: ctx.sessionName || null,
+      meta: META_KEYS.reduce((o, k) => { o[k] = metaClean(ctx.meta && ctx.meta[k]) || null; return o; }, {}),
+      metaLines: META.filter(([k]) => ctx.meta && metaClean(ctx.meta[k]))
+                     .map(([k, key]) => [label(key), metaClean(ctx.meta[k])]),
       cfg: c,
       cfgLines: configLines(c),
       discarded, warnings, lossLine,
@@ -296,9 +315,13 @@ const Report = (() => {
       [label("rep.resolution"), a.resolution ? "~" + num(a.resolution, 1) + " ns" : NO],
       [label("rep.elapsed"), clock(a.elapsed)]
     ];
-    const w = widthOf(head.concat(a.cfgLines));
+    const w = widthOf(head.concat(a.cfgLines, a.metaLines));
     for (const [k, v] of head) L.push(pad(k, v, w));
     L.push("");
+    if (a.metaLines.length) {
+      for (const [k, v] of a.metaLines) L.push(pad(k, v, w));
+      L.push("");
+    }
     for (const [k, v] of a.cfgLines) L.push(pad(k, v, w));
     L.push("");
     L.push(pad(label("rep.samples"), a.sampleLine, w));
@@ -342,6 +365,10 @@ const Report = (() => {
              "- **" + label("rep.resolution") + ":** ~" + num(a.resolution, 1) + " ns");
     }
     L.push("");
+    if (a.metaLines.length) {
+      for (const [k, v] of a.metaLines) L.push("- **" + k + ":** " + v.replace(/([\\`*_[\]<>|])/g, "\\$1"));
+      L.push("");
+    }
     for (const [k, v] of a.cfgLines) L.push("- **" + k + ":** " + v);
     L.push("");
     L.push("- **" + label("rep.samples") + ":** " + a.sampleLine);
@@ -376,6 +403,7 @@ const Report = (() => {
     L.push(note(label("rep.date"), stamp(a.when)));
     L.push(note(label("rep.firmware"), a.firmware));
     if (a.hz) L.push(note(label("rep.clock"), (a.hz / 1e6) + " MHz"));
+    for (const [k, v] of a.metaLines) L.push(note(k, v));
     L.push(note(label("rep.config"), a.cfgLines.map(([k, v]) => k + "=" + v).join(" | ")));
     L.push(note(label("rep.elapsed"), clock(a.elapsed)));
     L.push(note(label("rep.discarded"), a.discardLine.replace(/\s*·\s*/g, " · ")));
@@ -401,10 +429,11 @@ const Report = (() => {
   function jsonBuild(a) {
     const c = a.cfg, k = a.counters;
     const obj = {
-      schema: "gamer-latency-meter/report@1",
+      schema: "gamer-latency-meter/report@2",
       generated_at: a.when.toISOString(),
       language: a.lang,
       session: a.session,
+      meta: a.meta,
       firmware: a.firmware,
       clock_hz: a.hz,
       resolution_ns: (a.resolution === null ? null : Number(a.resolution.toFixed(2))),
@@ -452,7 +481,7 @@ const Report = (() => {
     };
   }
 
-  return { build, label, num, numRaw, latency, unitOf, raw, statsOf, histogram, quantile, stamp, clock, ext: EXT, mime: MIME };
+  return { build, label, META, META_KEYS, metaClean, num, numRaw, latency, unitOf, raw, statsOf, histogram, quantile, stamp, clock, ext: EXT, mime: MIME };
 })();
 
 if (typeof module === "object" && module.exports) module.exports = Report;

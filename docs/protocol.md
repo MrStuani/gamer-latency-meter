@@ -242,7 +242,7 @@ unidade  = µs se a mediana do eixo < 1 ms, senão ms   (1 unidade por bloco)
 | `.txt` | cabeçalho (data, `#VER`, `hz=`, resolução, config, duração, descartados — incluindo perdidos e corrompidos), seções por eixo, min/mediana/média/p95/p99/máx/desvio, histograma ASCII e as 20 piores amostras com `seq` |
 | `.md` | os mesmos números em tabelas Markdown |
 | `.csv` | bloco por eixo: metadados em `#`, colunas `"sample","seq","latency_us|latency_ms"`, BOM UTF-8 |
-| `.json` | `schema: gamer-latency-meter/report@1`; `stats` em ns exatos + `display` formatado; `readings` só com `seq` + `latency_ns` |
+| `.json` | `schema: gamer-latency-meter/report@2`; `stats` em ns exatos + `display` formatado; `readings` só com `seq` + `latency_ns`; `meta` = o que foi medido (`mouse`, `mouse_firmware`, `polling`, `switch_mode`, `t0_source`, `translator`, `note`; `null` quando vazio). O `report@2` é o `report@1` com `meta`. |
 
 Decisões deliberadas:
 

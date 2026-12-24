@@ -193,9 +193,12 @@ function renderSessions() {
     const n = s.data.click.length + s.data.motion.length;
     return `<tr><td><input class="sess-name" data-id="${s.id}" maxlength="40" value="${esc(sessionName(s))}" />` +
       (s.current ? ` <span class="note">${esc(I18N.t("sess.current"))}</span>` : "") + "</td>" +
+      `<td>${s.meta && s.meta.mouse ? esc(s.meta.mouse) : "\u2014"}</td>` +
       `<td>${esc(fmtTime(s.startedAt))}</td><td>${esc(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c"))}</td>` +
       `<td>${n}</td><td>${st ? esc(fmtUs(st.p50)) : "\u2014"}</td></tr>`;
   }).join("");
+
+  renderMetaForm(list);
 
   const a = $("cmp-a"), b = $("cmp-b");
   const prev = list.length > 1 ? list[list.length - 2].id : list[0].id;
@@ -210,6 +213,19 @@ function renderSessions() {
     `<td>${esc(fmt(r.key, r.b))}</td><td>${esc(fmtDelta(r.key, r.delta))}</td></tr>`).join("");
 }
 
+/* "O que foi medido" (D3): os campos da sessão escolhida em #meta-sess (a atual
+   por padrão). Um campo em edição não é sobrescrito. */
+function renderMetaForm(list) {
+  const sel = $("meta-sess");
+  fillSelect(sel, list, currentSession.id);
+  const s = list.find((x) => x.id === Number(sel.value));
+  const f = document.activeElement;
+  for (const k of Report.META_KEYS) {
+    const inp = $("meta-" + k);
+    if (inp && inp !== f) inp.value = (s && s.meta && s.meta[k]) || "";
+  }
+}
+
 /* Re-render periódico (p50 e contagem da sessão atual mudam ao vivo), mas não
    enquanto alguém digita um nome: o innerHTML apagaria o campo. */
 let lastSessRender = 0;
@@ -217,7 +233,7 @@ function maybeRenderSessions() {
   const now = Date.now();
   if (now - lastSessRender < 1000) return;
   const f = document.activeElement;
-  if (f && f.classList && f.classList.contains("sess-name")) return;
+  if (f && f.classList && (f.classList.contains("sess-name") || f.id === "meta-sess")) return;
   lastSessRender = now;
   renderSessions();
 }
@@ -229,7 +245,13 @@ function bindSessions() {
     renameSession(id, e.target.value);
     renderSessions();
   });
-  ["cmp-a", "cmp-b", "cmp-axis"].forEach((id) => $(id).addEventListener("change", renderSessions));
+  ["cmp-a", "cmp-b", "cmp-axis", "meta-sess"].forEach((id) => $(id).addEventListener("change", renderSessions));
+  for (const k of Report.META_KEYS) {
+    $("meta-" + k).addEventListener("change", (e) => {
+      setSessionMeta(Number($("meta-sess").value), k, e.target.value);
+      renderSessions();
+    });
+  }
 }
 
 /* ============================ UI ============================ */

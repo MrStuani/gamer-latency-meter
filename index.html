@@ -289,11 +289,23 @@
       <div class="table-wrap">
         <table class="sess-table">
           <thead><tr>
-            <th data-i18n="sess.col.name">name</th><th data-i18n="sess.col.start">start</th>
+            <th data-i18n="sess.col.name">name</th><th data-i18n="sess.col.mouse">mouse</th><th data-i18n="sess.col.start">start</th>
             <th data-i18n="sess.col.axis">axis</th><th data-i18n="sess.col.n">samples</th><th>p50</th>
           </tr></thead>
           <tbody id="sess-rows"></tbody>
         </table>
+      </div>
+      <h3 data-i18n="what.title">What was measured</h3>
+      <p class="note" data-i18n="what.hint">Optional. Goes into every report and export. Edits the session chosen here; a new session copies these fields.</p>
+      <div class="grid" id="meta-form">
+        <label><span data-i18n="what.sess">Session</span> <select id="meta-sess"></select></label>
+        <label><span data-i18n="what.mouse">Mouse</span> <input id="meta-mouse" class="meta-field" data-key="mouse" maxlength="200" /></label>
+        <label><span data-i18n="what.mouseFirmware">Mouse firmware</span> <input id="meta-mouse_firmware" class="meta-field" data-key="mouse_firmware" maxlength="200" /></label>
+        <label><span data-i18n="what.polling">Polling rate</span> <input id="meta-polling" class="meta-field" data-key="polling" maxlength="200" /></label>
+        <label><span data-i18n="what.switchMode">Switch mode</span> <input id="meta-switch_mode" class="meta-field" data-key="switch_mode" maxlength="200" /></label>
+        <label><span data-i18n="what.t0Source">T0 taken from</span> <input id="meta-t0_source" class="meta-field" data-key="t0_source" maxlength="200" /></label>
+        <label><span data-i18n="what.translator">Translator firmware / mode</span> <input id="meta-translator" class="meta-field" data-key="translator" maxlength="200" /></label>
+        <label><span data-i18n="what.note">Note</span> <input id="meta-note" class="meta-field" data-key="note" maxlength="200" /></label>
       </div>
       <div class="grid">
         <label>A <select id="cmp-a"></select></label>

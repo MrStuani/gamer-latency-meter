@@ -36,6 +36,9 @@ jobs:
       - name: Fase B da revisão (app)
         run: node tests/fase_b.test.mjs
 
+      - name: Fase D da revisão (comparar mouses)
+        run: node tests/fase_d.test.mjs
+
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
