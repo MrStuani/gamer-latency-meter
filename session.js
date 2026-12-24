@@ -39,6 +39,11 @@ function rxOnReply(t) {
     lastSeq = rxSess === null ? null : 0;
   } else if (/^#ACK (STOP|RESET)\b/.test(t)) {
     rxOpen = false;
+  } else if (running && /^#ACK CONF /.test(t)) {
+    /* O Pico mede com a configuração nova desde este ACK. Se ela é diferente
+       da sessão, nada mais entra até o START da sessão nova (B1). */
+    const cfg = parseAckConf(t);
+    if (cfg && !sameCfg(cfg, sessionCfg)) rxOpen = false;
   }
 }
 let devInfo = { ver: null, hz: null, order: 0, stray: 0, bounce: 0,
