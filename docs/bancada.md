@@ -46,7 +46,7 @@ nenhum `[poll] warn: phase lost`.
 
 | Mouse | HS/FS/LS | Linha `[poll]` (copie) | `phase lost` em 10 min? |
 |---|---|---|---|
-| | | | |
+| mouse de 8 kHz (24/12/2026) | HS | `[poll] locked to SOF (HS, 125us), mode=bInterval bInterval=1 -> every 125 us` | um, logo antes de `Device removed`; travou de novo ao reconectar. Falta confirmar se o mouse foi tirado |
 | | | | |
 | | | | |
 
@@ -96,7 +96,7 @@ caso. LS: até ~200 µs, mas a ISR roda só a cada 1 ms. Nenhum caso acima de
 
 | Mouse / velocidade | Parado (µs) | Movendo (µs) | Clicando (µs) | Pior visto (µs) |
 |---|---|---|---|---|
-| | | | | |
+| mouse de 8 kHz, HS (24/12/2026) | — | — | — | larguras não anotadas; PA2 muda ao mexer e ao clicar, como esperado |
 | | | | | |
 
 ## 5. Atraso de PA2 até PA0 e até PA1 (calibração do absoluto)
