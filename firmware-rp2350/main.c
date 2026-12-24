@@ -51,7 +51,6 @@
 #define RING_N          512    /* frames; potencia de 2 */
 
 enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2 };
-enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 4, CMD_RESET = 8 };
 
 static const cfg_t CFG_DEFAULT = CFG_DEFAULT_INIT;
 
@@ -60,13 +59,13 @@ static PIO  pio = pio0;
 static uint off_rise, off_fall;
 
 static cfg_t cfg = CFG_DEFAULT_INIT;
-static cfg_t cfg_new;                          /* escrito pelo core 0 */
-static volatile uint32_t g_cmd;
+/* Comandos do core 0 para o core 1, na ordem de chegada (measure.h). */
+static cmdq_t g_q;
 static volatile bool     g_running;
-/* Numero da sessao: decidido so pelo core 0, no START (sai no ACK), e copiado
-   pelo core 1 quando executa o START. Cada frame leva o numero de quando foi
-   criado; frames que ainda estavam no anel saem com o numero antigo. */
-static volatile uint8_t  g_sess_start;         /* escrito pelo core 0 antes do CMD_START */
+/* Numero da sessao: decidido so pelo core 0, no START (sai no ACK e vai no
+   comando), e copiado pelo core 1 quando executa o START. Cada frame leva o
+   numero de quando foi criado; frames que ainda estavam no anel saem com o
+   numero antigo. */
 static volatile uint8_t  sess_cur;             /* core 1: vai no f[3]; o core 0 le no STAT */
 
 static uint32_t hz_sys;
@@ -151,22 +150,24 @@ static void clear_stats(void) {
     st_stall_t0 = st_stall_t1 = 0;
 }
 
-static void handle_cmds(uint32_t c) {
-    if (c & CMD_RESET) {
+static void handle_cmd(const cmd_t *c) {
+    switch (c->op) {
+    case CMD_RESET:
         cfg = CFG_DEFAULT; g_running = false; clear_stats();
         update_timing(); hw_restart(false);
-    }
-    if (c & CMD_CONF) {
-        cfg = cfg_new; update_timing(); hw_restart(g_running);
-    }
-    if (c & CMD_STOP) {
+        break;
+    case CMD_CONF:
+        cfg = c->cfg; update_timing(); hw_restart(g_running);
+        break;
+    case CMD_STOP:
         g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
-    }
-    if (c & CMD_START) {
+        break;
+    case CMD_START:
         clear_stats();
         __dmb();
-        sess_cur = g_sess_start;               /* depois de zerar: STAT com este numero ja vem zerado */
+        sess_cur = c->sess;                    /* depois de zerar: STAT com este numero ja vem zerado */
         update_timing(); hw_restart(true); g_running = true;
+        break;
     }
 }
 
@@ -177,8 +178,8 @@ static void measure_loop(void) {
         uint32_t now = time_us_32();
         if ((int32_t)(now - next_blink) >= 0) { gpio_put(PICO_DEFAULT_LED_PIN, !gpio_get(PICO_DEFAULT_LED_PIN)); next_blink = now + 500000; }
 
-        uint32_t cmd = __atomic_exchange_n(&g_cmd, 0, __ATOMIC_ACQ_REL);
-        if (cmd) handle_cmds(cmd);
+        cmd_t cmd;
+        while (cmdq_pop(&g_q, &cmd)) handle_cmd(&cmd);
         if (!g_running) { tight_loop_contents(); continue; }
 
         uint t1sm = cfg.mode ? SM_MOT : SM_CLK;
@@ -227,18 +228,28 @@ static void send_stat(void) {
           (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, sess, (unsigned long)hz_sys);
 }
 
+/* Poe o comando na fila. Cheia (o core 1 parado por mais de 7 comandos, o
+   que nao deve acontecer): responde #ERR e o comando nao vale. */
+static bool enqueue(uint8_t op, uint8_t sess, const cfg_t *c) {
+    cmd_t m;
+    memset(&m, 0, sizeof m);
+    m.op = op; m.sess = sess;
+    if (c) m.cfg = *c;
+    if (cmdq_push(&g_q, &m)) return true;
+    reply("#ERR ocupado");
+    return false;
+}
+
 static void handle_line(char *s) {
     if (!strcmp(s, "VERSION"))      reply("#VER " FW_VERSION);
     else if (!strcmp(s, "STAT"))    send_stat();
     else if (!strcmp(s, "START")) {
         static uint8_t last;                    /* so o core 0 conta */
-        last = session_next(last);
-        g_sess_start = last;                    /* antes do CMD_START (release) */
-        __atomic_fetch_or(&g_cmd, CMD_START, __ATOMIC_RELEASE);
-        reply("#ACK START %u", last);
+        uint8_t next = session_next(last);
+        if (enqueue(CMD_START, next, NULL)) { last = next; reply("#ACK START %u", last); }
     }
-    else if (!strcmp(s, "STOP"))    { __atomic_fetch_or(&g_cmd, CMD_STOP,  __ATOMIC_RELEASE); reply("#ACK STOP"); }
-    else if (!strcmp(s, "RESET"))   { __atomic_fetch_or(&g_cmd, CMD_RESET, __ATOMIC_RELEASE); reply("#ACK RESET"); }
+    else if (!strcmp(s, "STOP"))  { if (enqueue(CMD_STOP,  0, NULL)) reply("#ACK STOP"); }
+    else if (!strcmp(s, "RESET")) { if (enqueue(CMD_RESET, 0, NULL)) reply("#ACK RESET"); }
     else if (!strncmp(s, "CONF ", 5)) {
         static const char *const err[] = { "", "sintaxe", "pull", "faixa" };
         cfg_t c;
@@ -246,9 +257,7 @@ static void handle_line(char *s) {
         if (r != CONF_OK) { reply("#ERR CONF %s", err[r]); return; }
         char echo[80];
         conf_echo(echo, sizeof echo, &c);
-        cfg_new = c;
-        __atomic_fetch_or(&g_cmd, CMD_CONF, __ATOMIC_RELEASE);
-        reply("#ACK CONF %s", echo);
+        if (enqueue(CMD_CONF, 0, &c)) reply("#ACK CONF %s", echo);
     }
     else reply("#ERR comando desconhecido");
 }
@@ -293,6 +302,7 @@ int main(void) {
     off_fall = pio_add_program(pio, &edge_fall_program);
     update_timing();
     hw_restart(false);                                       /* pronto, parado, aguardando START */
+    cmdq_init(&g_q);
     multicore_launch_core1(measure_loop);                    /* pareamento no core 1 */
     usb_loop();
 }

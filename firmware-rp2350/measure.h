@@ -74,6 +74,18 @@ void pair_clear_stats(pair_t *p);
 /* Numero de sessao gravado no f[3] de cada frame. Vai de 1 a 255 e pula o 0,
    que e o valor do firmware v2.0.x e, para o app, "frame sem numero". */
 uint8_t session_next(uint8_t s);
+
+/* Fila de comandos core 0 -> core 1 (um produtor, um consumidor). Os
+   comandos rodam na ordem em que chegaram, e cada um leva a sua config
+   (CONF) e o seu numero de sessao (START): um segundo CONF nao sobrescreve
+   o primeiro durante a copia. Cabem CMDQ_N - 1. */
+enum { CMD_CONF = 1, CMD_START = 2, CMD_STOP = 3, CMD_RESET = 4 };
+#define CMDQ_N 8u               /* potencia de 2 */
+typedef struct { uint8_t op; uint8_t sess; cfg_t cfg; } cmd_t;
+typedef struct { cmd_t q[CMDQ_N]; uint32_t head, tail; } cmdq_t;   /* head: core 0; tail: core 1 */
+void cmdq_init(cmdq_t *q);
+bool cmdq_push(cmdq_t *q, const cmd_t *c);   /* core 0; false = cheia */
+bool cmdq_pop(cmdq_t *q, cmd_t *out);        /* core 1; false = vazia */
 void pair_t0(pair_t *p, uint32_t t, uint32_t now_us);
 void pair_t1(pair_t *p, uint32_t t);
 /* Chamar a cada volta do core 1, DEPOIS de drenar os FIFOs, com o nivel atual

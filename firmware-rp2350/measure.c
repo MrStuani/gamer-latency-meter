@@ -58,6 +58,26 @@ void pair_clear_stats(pair_t *p) {
     p->seq = p->ok = p->to = p->drop = p->order = p->stray = p->bounce = 0;
 }
 
+/* head so o core 0 escreve, tail so o core 1. O store-release do indice
+   publica o conteudo do slot; o load-acquire do outro lado o enxerga. */
+void cmdq_init(cmdq_t *q) { q->head = q->tail = 0; }
+
+bool cmdq_push(cmdq_t *q, const cmd_t *c) {
+    uint32_t h = q->head, t = __atomic_load_n(&q->tail, __ATOMIC_ACQUIRE);
+    if (h - t >= CMDQ_N - 1u) return false;
+    q->q[h & (CMDQ_N - 1u)] = *c;
+    __atomic_store_n(&q->head, h + 1u, __ATOMIC_RELEASE);
+    return true;
+}
+
+bool cmdq_pop(cmdq_t *q, cmd_t *out) {
+    uint32_t t = q->tail, h = __atomic_load_n(&q->head, __ATOMIC_ACQUIRE);
+    if (h == t) return false;
+    *out = q->q[t & (CMDQ_N - 1u)];
+    __atomic_store_n(&q->tail, t + 1u, __ATOMIC_RELEASE);
+    return true;
+}
+
 uint8_t session_next(uint8_t s) { return s == 255 ? 1 : (uint8_t)(s + 1); }
 
 /* Repouso: o PIO so entrega bordas ativas, entao o core 1 le o nivel do pino

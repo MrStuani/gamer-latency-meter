@@ -79,6 +79,14 @@ VERSION        (versão do firmware)
 RESET          (para, zera os contadores e volta à config default)
 ```
 
+O core 0 responde e põe CONF, START, STOP e RESET numa fila para o core 1,
+que os executa **na ordem em que chegaram** (desde a v2.1.0; antes, comandos
+que chegassem juntos rodavam sempre na ordem RESET, CONF, STOP, START, e um
+segundo CONF podia sobrescrever o primeiro). Cada CONF leva a sua config e
+cada START o seu número. Com a fila cheia (7 comandos que o core 1 ainda não
+executou, o que não deve acontecer) a resposta é `#ERR ocupado` e o comando
+não vale.
+
 Exemplos:
 ```
 CONF f r c 200000 100000 5000 5000

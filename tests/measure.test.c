@@ -238,7 +238,50 @@ static void test_session_next(void) {
     CHECK("sessao 255 pula o 0", session_next(255) == 1, "%u", session_next(255));
 }
 
+/* E3: fila de comandos core 0 -> core 1. A ordem de envio vale (a mascara
+   antiga rodava sempre STOP antes de START) e cada CONF leva a sua config. */
+static void test_cmdq(void) {
+    cmdq_t q; cmd_t c, o;
+    cmdq_init(&q);
+    CHECK("fila vazia", !cmdq_pop(&q, &o), "%d", 0);
+
+    memset(&c, 0, sizeof c);
+    c.op = CMD_START; c.sess = 7; cmdq_push(&q, &c);
+    c.op = CMD_STOP;  c.sess = 0; cmdq_push(&q, &c);
+    CHECK("START antes de STOP: START sai primeiro", cmdq_pop(&q, &o) && o.op == CMD_START && o.sess == 7, "%u", o.op);
+    CHECK("depois o STOP", cmdq_pop(&q, &o) && o.op == CMD_STOP, "%u", o.op);
+    c.op = CMD_STOP;  cmdq_push(&q, &c);
+    c.op = CMD_START; c.sess = 8; cmdq_push(&q, &c);
+    CHECK("STOP antes de START: STOP sai primeiro", cmdq_pop(&q, &o) && o.op == CMD_STOP, "%u", o.op);
+    CHECK("depois o START com o seu numero", cmdq_pop(&q, &o) && o.op == CMD_START && o.sess == 8, "%u", o.sess);
+
+    /* dois CONF seguidos: cada um com a sua config, nenhum sobrescreve o outro */
+    cfg_t a, b;
+    conf_parse("up f c 200000 100000", &a);
+    conf_parse("down r m 50000 20000", &b);
+    c.op = CMD_CONF; c.cfg = a; cmdq_push(&q, &c);
+    c.op = CMD_CONF; c.cfg = b; cmdq_push(&q, &c);
+    CHECK("1o CONF intacto", cmdq_pop(&q, &o) && o.op == CMD_CONF && o.cfg.holdoff_us == 200000 && o.cfg.mode == 0,
+          "%lu", (unsigned long)o.cfg.holdoff_us);
+    CHECK("2o CONF intacto", cmdq_pop(&q, &o) && o.cfg.holdoff_us == 50000 && o.cfg.mode == 1,
+          "%lu", (unsigned long)o.cfg.holdoff_us);
+
+    /* cheia: recusa sem estragar o que ja esta la; da a volta no indice */
+    int n = 0;
+    c.op = CMD_STOP;
+    while (cmdq_push(&q, &c)) n++;
+    CHECK("cabem CMDQ_N - 1", n == (int)CMDQ_N - 1, "%d", n);
+    for (int i = 0; i < 3 * (int)CMDQ_N; i++) {
+        c.sess = (uint8_t)i;
+        if (!cmdq_push(&q, &c)) { cmdq_pop(&q, &o); cmdq_push(&q, &c); }
+    }
+    int k = 0; uint8_t prev = 0; bool ordered = true;
+    while (cmdq_pop(&q, &o)) { if (k && o.sess != (uint8_t)(prev + 1)) ordered = false; prev = o.sess; k++; }
+    CHECK("depois de dar a volta, em ordem", ordered && k == (int)CMDQ_N - 1, "%d", k);
+}
+
 int main(void) {
+    test_cmdq();
     test_conf();
     test_pairing();
     test_rest();
