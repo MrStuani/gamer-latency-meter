@@ -227,7 +227,10 @@ const Report = (() => {
       x.tailed = x.stats ? x.stats.max > x.stats.p99 : false;
       x.worst = x.data.slice().sort((p, q) => q.lat - p.lat).slice(0, WORST);
       x.peakCount = x.bins.reduce((m, b) => (b.count > m ? b.count : m), 0);
+      x.cut = cnt["cut_" + x.key] || 0;      /* amostras além do limite, fora da estatística */
     }
+    /* Avisos que mudam a leitura do resultado: saem em todos os formatos. */
+    const warnings = axes.filter((x) => x.cut).map((x) => x.label + ": " + label("rep.cut", { n: x.cut }));
     const counters = {
       total: cnt.total || 0,
       timeouts: cnt.timeouts || 0,
@@ -256,7 +259,7 @@ const Report = (() => {
       session: ctx.sessionName || null,
       cfg: c,
       cfgLines: configLines(c),
-      discarded,
+      discarded, warnings,
       discardLine: discarded.map(([k, v]) => k + ": " + v).join("  \u00b7  "),
       sampleLine: axes.map((x) => shortAxis(x.label) + " " + (x.stats ? x.stats.n : 0)).join("  \u00b7  ")
     };
@@ -291,6 +294,7 @@ const Report = (() => {
     L.push("");
     L.push(pad(label("rep.samples"), a.sampleLine, w));
     L.push(pad(label("rep.discarded"), a.discardLine, w));
+    for (const x of a.warnings) L.push("  \u26a0 " + x);
 
     for (const x of a.axes) {
       L.push("");
@@ -332,6 +336,7 @@ const Report = (() => {
     L.push("");
     L.push("- **" + label("rep.samples") + ":** " + a.sampleLine);
     L.push("- **" + label("rep.discarded") + ":** " + a.discardLine);
+    for (const x of a.warnings) L.push("", "> \u26a0 " + x);
 
     for (const x of a.axes) {
       L.push("", "## " + x.label, "");
@@ -363,6 +368,7 @@ const Report = (() => {
     L.push(note(label("rep.config"), a.cfgLines.map(([k, v]) => k + "=" + v).join(" | ")));
     L.push(note(label("rep.elapsed"), clock(a.elapsed)));
     L.push(note(label("rep.discarded"), a.discardLine.replace(/\s*·\s*/g, " · ")));
+    for (const x of a.warnings) L.push(("# \u26a0 " + x).replace(/"/g, "'"));
     for (const x of a.axes) {
       L.push("", note(label("rep.col.axis"), x.label + " (" + label("rep.unit") + ": " + x.unit.label + ")"));
       const s = x.stats;
@@ -399,6 +405,7 @@ const Report = (() => {
       },
       counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
                   lost: k.lost, corrupt: k.corrupt },
+      warnings: a.warnings,
       axes: {}
     };
     for (const x of a.axes) {
@@ -406,6 +413,7 @@ const Report = (() => {
       obj.axes[x.key] = {
         label: x.label,
         samples: s ? s.n : 0,
+        cut: x.cut,
         unit: "ns",
         stats: s ? {
           n: s.n, min: s.min, p50: s.p50, mean: Math.round(s.mean), p95: s.p95, p99: s.p99,

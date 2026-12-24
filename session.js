@@ -4,14 +4,16 @@
 "use strict";
 
 /* ============================ estado global ============================ */
-const MAX_SAMPLES = 4000;          // amostras mantidas por modo
+/* Amostras guardadas por eixo em cada sessão. Passando disso as novas não
+   entram e são contadas (cut_click/cut_motion): o relatório e a tela avisam. */
+const MAX_SAMPLES = 100000;
 const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat}
 
 let running = false;
 let startedAt = 0;
 let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 /* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
-const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0 });
+const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0 });
 let stCounters = emptyCounters();
 let lastSeq = 0;           // último seq recebido (0 = nenhum desde o START/limpar)
 /* Quais frames entram (B2/B3). rxOpen fecha entre a limpeza do START e o ACK.
@@ -91,7 +93,7 @@ function renameSession(id, name) {
 const COMPARE_KEYS = ["n", "min", "p50", "mean", "p95", "p99", "max", "std"];
 function compareSessions(aId, bId, axis) {
   const a = findSession(aId), b = findSession(bId);
-  const sa = a ? Report.statsOf(a.data[axis]) : null, sb = b ? Report.statsOf(b.data[axis]) : null;
+  const sa = a ? statsCached(a.data[axis]) : null, sb = b ? statsCached(b.data[axis]) : null;
   return COMPARE_KEYS.map((key) => {
     const va = sa ? sa[key] : null, vb = sb ? sb[key] : null;
     return { key, a: va, b: vb, delta: va === null || vb === null ? null : vb - va };
@@ -99,6 +101,19 @@ function compareSessions(aId, bId, axis) {
 }
 
 /* ============================ estatísticas ============================ */
+/* Estatística da tela, com cache: ordenar 100 mil amostras a cada redesenho
+   trava a página. Os arrays de amostras só crescem (push) ou são esvaziados,
+   então tamanho + primeira e última amostra identificam o conteúdo. O export
+   (Report.build) sempre calcula de novo. */
+const statsCache = new WeakMap();
+function statsCached(arr) {
+  const n = arr.length, c = statsCache.get(arr);
+  if (c && c.n === n && c.first === arr[0] && c.last === arr[n - 1]) return c.st;
+  const st = Report.statsOf(arr);
+  statsCache.set(arr, { n, first: arr[0], last: arr[n - 1], st });
+  return st;
+}
+
 /* Duração: ao vivo durante a medição; depois dela, o valor congelado no fim. */
 const elapsedNow = () => (running && startedAt ? Date.now() - startedAt : elapsedFinal);
 

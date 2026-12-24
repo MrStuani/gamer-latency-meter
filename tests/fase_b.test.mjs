@@ -176,6 +176,10 @@ const MS = 1000000;   // 1 ms em ns
   ok("B4 texto de corte existe no i18n", cutMsg !== "rep.cut" && cutMsg.includes("10"), cutMsg);
   ok("B4 JSON informa o corte", rc.j.axes.click.cut === 10, rc.j.axes.click.cut);
   ok("B4 corte no TXT, MD e CSV", [rc.txt, rc.md, rc.csv].every((s) => s.includes(cutMsg)), cutMsg);
+  C.get("refreshStats()");
+  const warn = C.cache.get("data-warn");
+  ok("B4 corte na tela", !warn.classList.contains("hidden") && String(warn.textContent).includes(cutMsg),
+     String(warn.textContent));
   C.dispose();
 }
 

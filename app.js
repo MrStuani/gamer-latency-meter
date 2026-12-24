@@ -48,7 +48,7 @@ function fmtClock(ms) {
 
 function refreshStats() {
   const modeArr = DATA[currentMode()];
-  const st = Report.statsOf(modeArr);
+  const st = statsCached(modeArr);
   $("st-last").textContent  = modeArr.length ? fmtUs(modeArr[modeArr.length - 1].lat) : "—";
   $("st-avg").textContent   = st ? fmtUs(st.mean) : "—";
   $("st-minmax").textContent = st ? fmtUs(st.min) + " / " + fmtUs(st.max) : "—";
@@ -59,6 +59,23 @@ function refreshStats() {
   $("st-elapsed").textContent = el ? fmtClock(el) : "0 s";
   $("st-seq").textContent   = stCounters.total;
   $("st-timouts").textContent = stCounters.timeouts + " / " + stCounters.drops;
+  showDataWarnings();
+}
+
+/* Avisos que mudam a leitura do resultado (corte de amostras), na tela. */
+function dataWarnings() {
+  const w = [];
+  for (const axis of ["click", "motion"]) {
+    const n = stCounters["cut_" + axis];
+    if (n) w.push(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c") + ": " + I18N.t("rep.cut", { n }));
+  }
+  return w;
+}
+
+function showDataWarnings() {
+  const box = $("data-warn"), w = dataWarnings();
+  box.textContent = w.map((x) => "\u26a0 " + x).join("  \u00b7  ");
+  box.classList.toggle("hidden", !w.length);
 }
 
 /* ============================ configuração da tela ============================ */
@@ -164,7 +181,7 @@ function fillSelect(sel, list, fallback) {
 function renderSessions() {
   const list = sessionList();
   $("sess-rows").innerHTML = list.slice().reverse().map((s) => {
-    const axis = axisOf(s), st = Report.statsOf(s.data[axis]);
+    const axis = axisOf(s), st = statsCached(s.data[axis]);
     const n = s.data.click.length + s.data.motion.length;
     return `<tr><td><input class="sess-name" data-id="${s.id}" maxlength="40" value="${esc(sessionName(s))}" />` +
       (s.current ? ` <span class="note">${esc(I18N.t("sess.current"))}</span>` : "") + "</td>" +

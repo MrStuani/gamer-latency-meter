@@ -36,8 +36,9 @@ function handleFrame(f) {
   lastSeq = seq;
   switch (f.type) {
     case 0: {
-      DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
-      if (DATA[mode].length > MAX_SAMPLES) DATA[mode].splice(0, DATA[mode].length - MAX_SAMPLES);
+      /* Cheio: a amostra não entra, mas é contada e aparece como corte. */
+      if (DATA[mode].length < MAX_SAMPLES) DATA[mode].push({ seq, t0: f.t0, t1: f.t1, lat: f.lat });
+      else stCounters["cut_" + mode]++;
       stCounters.total++;   /* nunca muda running: só START/STOP decidem a medição */
       break;
     }
