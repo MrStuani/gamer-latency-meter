@@ -39,7 +39,7 @@
 #define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
 #define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
-#define FW_VERSION "ch32v307-usbhid-latency v1.2.0"
+#define FW_VERSION "ch32v307-usbhid-latency v1.2.1"
 
 /* 1 = send the report detail packet on USART3/PB10 (default). */
 #ifndef DETAIL_UART

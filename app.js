@@ -107,8 +107,7 @@ const confLine = () =>
 async function applyConf() {
   const cfg = parseAckConf(await command(confLine(), "CONF"));
   if (!cfg) throw new Error(I18N.t("log.noReply", { cmd: "CONF" }));
-  deviceCfg = cfg;
-  return cfg;
+  return deviceCfg;                 /* rxOnReply já guardou; pode haver um ACK mais novo */
 }
 
 /* Guarda a medição atual como sessão, limpa e envia START. A limpeza vem antes
@@ -141,7 +140,9 @@ async function openSession() {
 
 /* START: envia CONF, espera o ACK e abre uma sessão. Nada é descartado, então
    não há o que confirmar. */
+let opening = 0;           // START ou Aplicar em andamento (rxOnReply consulta)
 async function startMeasurement() {
+  opening++;
   try {
     await applyConf();
     await openSession();
@@ -149,7 +150,7 @@ async function startMeasurement() {
     log.e(e.message);
     redraw();
     return;
-  }
+  } finally { opening--; }
   renderSessions();
   redraw();
 }
@@ -159,22 +160,24 @@ async function startMeasurement() {
    (mesmo caminho do START): uma sessão só tem amostras de uma configuração.
    Configuração igual não muda nada. */
 async function applyConfButton() {
+  opening++;
   try {
     const cfg = await applyConf();
     if (running && !sameCfg(cfg, sessionCfg)) { await openSession(); renderSessions(); }
   } catch (e) {
     log.e(e.message);
-  }
+  } finally { opening--; }
   redraw();
 }
 
 /* O #ACK CONF de uma configuração diferente chegou depois do tempo de espera, com
    a medição rodando (chamado pelo parser): o Pico já mede com ela, então abre a
    sessão nova, como o Aplicar faria. */
-async function lateConf(cfg) {
-  deviceCfg = cfg;
+async function lateConf() {
+  opening++;
   try { await openSession(); renderSessions(); }
   catch (e) { log.e(e.message); }
+  finally { opening--; }
   redraw();
 }
 
@@ -424,8 +427,13 @@ function applyPreset(key) {
   $("cfg-t0pull").value = p.t0pull;
   $("cfg-edge").value = p.edge;
   if (p.mode) $("cfg-mode").value = p.mode;
-  holdoffBefore = p.mode === "h" && holdoffMs() > HOLD_HOLDOFF_MAX ? $("cfg-holdoff").value : null;
-  $("cfg-holdoff").value = p.holdoff;
+  if ($("cfg-mode").value !== "h") { holdoffBefore = null; $("cfg-holdoff").value = p.holdoff; }
+  else {
+    /* no modo h vale sempre o holdoff de tecla; o de clique fica para a volta */
+    const click = p.holdoff > HOLD_HOLDOFF_MAX ? p.holdoff : holdoffMs() > HOLD_HOLDOFF_MAX ? holdoffMs() : null;
+    if (click !== null) holdoffBefore = click;
+    $("cfg-holdoff").value = PRESETS.key.holdoff;
+  }
   holdUi();
   cfgNote();
 }
@@ -434,7 +442,8 @@ function matchPreset() {
   const pull = $("cfg-t0pull").value, edge = $("cfg-edge").value, mode = $("cfg-mode").value;
   const ho = holdoffMs();
   for (const [key, p] of Object.entries(PRESETS)) {
-    if (p.t0pull === pull && p.edge === edge && p.holdoff === ho && (!p.mode || p.mode === mode)) return key;
+    const want = mode === "h" ? PRESETS.key.holdoff : p.holdoff;
+    if (p.t0pull === pull && p.edge === edge && want === ho && (!p.mode || p.mode === mode)) return key;
   }
   return "";
 }

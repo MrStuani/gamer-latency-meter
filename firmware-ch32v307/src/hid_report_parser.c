@@ -111,10 +111,14 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
     static hid_report_state_t reps[ HID_MAX_REPORTS ];
     /* Usages are kept as 32 bits: page << 16 | usage. A 4-byte Usage carries
        its own page (bit n of own_page); a 1- or 2-byte one takes the Usage
-       Page in force at the Main item (HID 1.11, 6.2.2.8), so the page is only
-       added there: "Usage X, Usage Y, Usage Page, Input" is valid. */
+       Page in force. If the page changes after the last Usage and before the
+       Main item ("Usage X, Usage Y, Usage Page, Input"), the short ones take
+       the new page (HID 1.11, 6.2.2.8). With a Usage after the page change
+       (X, Y, Usage Page Consumer, AC Pan), each keeps the page it was declared
+       under. Linux does the same (hid_concatenate_last_usage_page). */
     static uint32_t usages[ HID_MAX_USAGES ];
     uint32_t own_page = 0;
+    uint8_t  page_last = 0;   /* Usage Page seen after the last Usage */
     /* Push/Pop save and restore the whole global state, Report ID included. */
     static struct
     {
@@ -178,6 +182,7 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
             {
                 case 0x0: /* Usage Page */
                     usage_page = (uint16_t)data;
+                    page_last  = 1;
                     break;
                 case 0x1: /* Logical Minimum */
                     logic_min = HID_ItemSigned( data, dlen );
@@ -207,6 +212,7 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
                     {
                         sp--;
                         usage_page   = stack[ sp ].usage_page;
+                        page_last    = 1;
                         report_size  = stack[ sp ].report_size;
                         report_count = stack[ sp ].report_count;
                         logic_min    = stack[ sp ].logic_min;
@@ -219,7 +225,7 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
         }
         else if( btype == 0x02 ) /* Local item */
         {
-            uint32_t u = data;   /* 1 or 2 bytes: no page yet */
+            uint32_t u = ( dlen == 4 ) ? data : ( ( (uint32_t)usage_page << 16 ) | ( data & 0xFFFFu ) );
 
             if( ( btag == 0x0 ) && ( n_usage < HID_MAX_USAGES ) ) /* Usage */
             {
@@ -228,6 +234,7 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
                     own_page |= 1ul << n_usage;
                 }
                 usages[ n_usage++ ] = u;
+                page_last = 0;
             }
             else if( btag == 0x1 ) /* Usage Minimum */
             {
@@ -237,7 +244,8 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
             else if( ( btag == 0x2 ) && have_min ) /* Usage Maximum: expand the range */
             {
                 uint32_t v;
-                for( v = usage_min; ( v <= u ) && ( n_usage < HID_MAX_USAGES ); v++ )
+                /* the range is on the page of its Maximum */
+                for( v = ( u & 0xFFFF0000u ) | ( usage_min & 0xFFFFu ); ( v <= u ) && ( n_usage < HID_MAX_USAGES ); v++ )
                 {
                     if( dlen == 4 )
                     {
@@ -245,16 +253,17 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
                     }
                     usages[ n_usage++ ] = v;
                 }
-                have_min = 0;
+                have_min  = 0;
+                page_last = 0;
             }
         }
         else if( btype == 0x00 ) /* Main item */
         {
-            for( k = 0; k < n_usage; k++ )
+            for( k = 0; page_last && ( k < n_usage ); k++ )
             {
                 if( !( own_page & ( 1ul << k ) ) )
                 {
-                    usages[ k ] |= (uint32_t)usage_page << 16;
+                    usages[ k ] = ( (uint32_t)usage_page << 16 ) | ( usages[ k ] & 0xFFFFu );
                 }
             }
             if( ( btag == 0x8 ) && ( cur != NULL ) ) /* Input */

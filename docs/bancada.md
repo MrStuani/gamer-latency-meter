@@ -8,7 +8,7 @@ resultado esperado e o espaço para anotar.
 **Antes de começar**
 
 - **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
-  "depois" é o branch `revisao` (CH32 `v1.2.0`, medidor `v2.4.0`). Em cada
+  "depois" é a release v2.4.1 (CH32 `v1.2.1`, medidor `v2.4.0`). Em cada
   medida, anote a versão do CH32 (o log de boot mostra a versão e o modo) e
   qual medidor fez a medida: o `#VER` no app diz `medidor-rp2350` (Pico 2) ou
   `medidor-rp2040` (Pico). Os itens 1 a 7 valem para as duas placas; o item 8
@@ -33,7 +33,7 @@ resultado esperado e o espaço para anotar.
 enumeração deve aparecer:
 
 ```
-ch32v307-usbhid-latency v1.2.0
+ch32v307-usbhid-latency v1.2.1
 Clk: 144 MHz, poll mode: bInterval (like a PC)
 ...
 [poll] locked to SOF (HS, 125us), mode=bInterval bInterval=1 -> every 125 us
@@ -220,7 +220,7 @@ uns 3 s). Faça nas duas placas. Depois tire o jumper GP7 → GP3 e repita.
 ## 10. Detalhes do report pela UART (F3)
 
 **Como.** Fio curto CH32 `PB10` → Pico `GP5`, junto de um GND. Grave o CH32
-v1.2.0 e o medidor v2.4.0. O log do CH32 deve mostrar `Detail: USART3 TX on
+v1.2.1 e o medidor v2.4.0. O log do CH32 deve mostrar `Detail: USART3 TX on
 PB10 at 3000000 bps`.
 1. Meça 500 cliques e 500 amostras de movimento. Olhe `detalhes ok / perdidos`
    na tela e o `#DET` (botão STAT).

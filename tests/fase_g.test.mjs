@@ -1,7 +1,7 @@
 /* Medidor de Latência — achados da revisão final antes da v2.4.0
    (node tests/fase_g.test.mjs). Cada bloco reproduz um defeito corrigido. */
 
-import { createApp, checker, packet, frame, fakeIndexedDB, src } from "./lib/app-sandbox.mjs";
+import { createApp, checker, packet, textPkt, frame, fakeIndexedDB, src } from "./lib/app-sandbox.mjs";
 
 const { ok, done } = checker();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -219,10 +219,67 @@ const detail = (sess, seq, dx, dy, flags = 2, btn = 0) => {
   A.dispose();
 }
 
+/* dois #ACK CONF atrasados na mesma leitura: um START só, e a sessão grava */
+{
+  const A = createApp();
+  await A.startOk("#ACK START 1");
+  A.pump(frame(0, 0, 1, 1e6, 1));
+  A.setValue("cfg-holdoff", "150");
+  const q = A.click("btn-apply"); await A.tick();
+  const ack1 = A.confAck();
+  await wait(80); await q;
+  A.setValue("cfg-holdoff", "160");
+  A.sent.length = 0;
+  const p = A.click("btn-start"); await A.tick();
+  const two = [textPkt(ack1), textPkt(A.confAck())];
+  A.pump(Uint8Array.from([...two[0], ...two[1]])); await A.tick();
+  const n = A.sent.filter((x) => x === "START").length;
+  for (let i = 0; i < n; i++) A.feed("#ACK START " + (2 + i));
+  await p;
+  A.pump(frame(0, 0, 1, 2e6, 1 + n));
+  ok("G17 um START só", n === 1, A.sent);
+  ok("G17 a sessão nova grava", A.get("running") === true && A.get("DATA.click.length") === 1);
+  ok("G17 com a última configuração confirmada", A.get("sessionCfg.holdoff_us") === 160000, A.get("sessionCfg"));
+  A.dispose();
+}
+/* START clicado duas vezes: vale a sessão do último ACK */
+{
+  const A = createApp();
+  const p = A.click("btn-start"), q = A.click("btn-start"); await A.tick();
+  A.feed(A.confAck()); A.feed(A.confAck()); await A.tick();
+  A.feed("#ACK START 1"); await A.tick(); A.feed("#ACK START 2"); await p; await q;
+  A.pump(frame(0, 0, 1, 1e6, 1)); A.pump(frame(0, 0, 1, 2e6, 2));
+  ok("G17 START duplo grava a sessão 2", A.get("DATA.click.length") === 1 && A.get("DATA.click[0].lat") === 2e6, A.sent);
+  A.dispose();
+}
+
+/* presets com o modo h ligado */
+{
+  const A = createApp();
+  const f = (id) => A.get(`document.getElementById('${id}')`);
+  for (const id of ["cfg-mode", "cfg-holdoff", "cfg-t0pull", "cfg-edge"]) A.setValue(id, undefined);
+  f("cfg-holdoff").value = "200"; f("cfg-mode").value = "h"; A.get("onModeChange()");
+  A.get("applyPreset")("key");
+  f("cfg-mode").value = "c"; A.get("onModeChange()");
+  ok("G18 modo h, preset de tecla e volta: 200 ms", Number(f("cfg-holdoff").value) === 200, f("cfg-holdoff").value);
+  f("cfg-mode").value = "h"; A.get("onModeChange()");
+  A.get("applyPreset")("optical");
+  ok("G18 preset óptico no modo h: holdoff de tecla", Number(f("cfg-holdoff").value) === 10 && f("cfg-preset").value === "optical",
+     [f("cfg-holdoff").value, f("cfg-preset").value]);
+  f("cfg-mode").value = "c"; A.get("onModeChange()");
+  ok("G18 e volta a 200", Number(f("cfg-holdoff").value) === 200);
+  A.get("applyPreset")("key"); A.get("applyPreset")("fita");
+  ok("G18 preset de clique: 200", Number(f("cfg-holdoff").value) === 200);
+  A.dispose();
+}
+
 /* 10: cada variante do Makefile do CH32 tem os próprios objetos e saída */
 {
   const mk = src("firmware-ch32v307/Makefile");
   ok("G10 objetos e saída por variante", /%\$\(VARIANT\)\.o: %\.c/.test(mk) && /^TARGET\s*=.*\$\(VARIANT\)/m.test(mk));
+  /* o build.ps1 não pode deixar objetos de uma variante com o nome dos da normal */
+  const ps = src("firmware-ch32v307/build.ps1");
+  ok("G19 build.ps1: objetos com o nome da variante", (ps.match(/-replace '\\\.[cS]\$', "\$VARIANT\.o"/g) || []).length === 2);
 }
 
 done();

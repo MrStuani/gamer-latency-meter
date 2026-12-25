@@ -39,10 +39,12 @@ let rxAwaitStart = false;  // o app enviou START e espera o ACK
    nova. Frames até o ACK do STOP são válidos (o Pico ainda media); depois, não. */
 function rxOnReply(t) {
   const m = /^#ACK START(?: (\d+))?/.exec(t);
-  if (m && rxAwaitStart) {
+  /* Com mais de um START a caminho, vale o último: o Pico fica na sessão dele. */
+  if (m && rxAwaitStart && waiters.filter((w) => w.cmd === "START").length <= 1) {
     rxAwaitStart = false;
     rxSess = m[1] && Number(m[1]) > 0 ? Number(m[1]) : null;
     rxOpen = true;
+    sessionCfg = deviceCfg;                      /* o último CONF antes deste START */
     statMode = "live"; statSess = rxSess; devBase = {}; devRaw = {};
     /* Com número, todo frame que passa é da sessão nova, que começa no seq 1.
        Sem número (v2.0.x) um frame antigo ainda pode chegar: seq desconhecido. */
@@ -51,13 +53,14 @@ function rxOnReply(t) {
     rxOpen = false;
     /* O RESET zera os contadores do Pico, mas as amostras continuam no app. */
     if (/^#ACK RESET/.test(t) && hasData(DATA)) statMode = "off";
-  } else if (running && /^#ACK CONF /.test(t)) {
+  } else if (/^#ACK CONF /.test(t)) {
     /* O Pico mede com a configuração nova desde este ACK. Se ela é diferente
        da sessão, nada mais entra até o START da sessão nova (B1). */
     const cfg = parseAckConf(t);
-    if (cfg && !sameCfg(cfg, sessionCfg)) {
+    if (cfg) deviceCfg = cfg;
+    if (running && cfg && !sameCfg(cfg, sessionCfg)) {
       rxOpen = false;
-      if (!waiters.length) lateConf(cfg);        /* ninguém mais espera este ACK */
+      if (!waiters.length && !opening) lateConf();   /* ninguém mais cuida deste ACK */
     }
   }
 }

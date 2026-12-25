@@ -47,8 +47,12 @@ $TARGET = "ch32v307-usbhid-latency"
 
 # Flags
 $DEFS   = "-DCH32V30x_D8C -DCDC_PRINT"
-if ($Poll8k) { $DEFS += " -DPOLL_LIKE_PC=0"; $TARGET += "-8k" }
-if ($Stock)  { $DEFS += " -DSTOCK_GCC"; $TARGET += "-stock" }
+# Objects and output carry the variant name, like in the Makefile: a later make
+# never links objects built with other options.
+$VARIANT = ""
+if ($Poll8k) { $DEFS += " -DPOLL_LIKE_PC=0"; $VARIANT += "-8k" }
+if ($Stock)  { $DEFS += " -DSTOCK_GCC"; $VARIANT += "-stock" }
+$TARGET += $VARIANT
 $MCU    = "-march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore"
 $OPT    = "-O2 -g"
 
@@ -106,7 +110,7 @@ $ASM_SOURCES = @(
 Write-Host "=== Compiling C sources ===" -ForegroundColor Cyan
 $objects = @()
 foreach ($src in $C_SOURCES) {
-    $obj = $src -replace '\.c$', '.o'
+    $obj = $src -replace '\.c$', "$VARIANT.o"
     $objects += $obj
     Write-Host "  CC  $src"
     & $CC -c $CFLAGS.Split(" ") $src -o $obj
@@ -119,7 +123,7 @@ foreach ($src in $C_SOURCES) {
 # Compile ASM sources
 Write-Host "=== Compiling ASM sources ===" -ForegroundColor Cyan
 foreach ($src in $ASM_SOURCES) {
-    $obj = $src -replace '\.S$', '.o'
+    $obj = $src -replace '\.S$', "$VARIANT.o"
     $objects += $obj
     Write-Host "  AS  $src"
     & $AS -c $ASFLAGS.Split(" ") $src -o $obj
