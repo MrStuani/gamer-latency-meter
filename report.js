@@ -48,6 +48,7 @@ const REP_DEFAULTS = {
   "rep.unknown": "unknown",
   "rep.col.axis": "axis",
   "rep.detail": "Report detail (UART)",
+  "rep.guessed": "{n} sample(s) with a guessed report layout: dx/dy are not reliable and the motion filter skips them",
   "rep.filterOn": "motion filter |d| {min}\u2013{max}: {n} of {all} samples (only samples with report detail)",
   "what.mouse": "Mouse",
   "what.mouseFirmware": "Mouse firmware",
@@ -88,7 +89,7 @@ const Report = (() => {
      detalhe a amostra não entra (não dá para saber o tamanho). */
   const filterOn = (f) => Boolean(f && (f.min !== null && f.min !== undefined || f.max !== null && f.max !== undefined));
   function inFilter(r, f) {
-    if (r.dx === undefined || r.dx === null) return false;
+    if (r.dx === undefined || r.dx === null || r.guess) return false;   /* layout adivinhado não serve de filtro */
     const d = Math.max(Math.abs(r.dx), Math.abs(r.dy));
     return (f.min === null || f.min === undefined || d >= f.min) && (f.max === null || f.max === undefined || d <= f.max);
   }
@@ -283,6 +284,8 @@ const Report = (() => {
       warnings.push(label("rep.filterOn", { n: m.data.length, all: m.all.length,
         min: filter.min === null ? 0 : filter.min, max: filter.max === null ? "\u221e" : filter.max }));
     }
+    const guessed = hold ? 0 : axes.reduce((n, x) => n + x.all.filter((r) => r.guess).length, 0);
+    if (guessed) warnings.push(label("rep.guessed", { n: guessed }));
     const counters = {
       total: cnt.total || 0,
       timeouts: cnt.timeouts || 0,
@@ -530,7 +533,7 @@ const Report = (() => {
         } : null,
         readings: x.all.map((r) => (r.dx === undefined || r.dx === null
           ? { seq: r.seq, latency_ns: r.lat }
-          : { seq: r.seq, latency_ns: r.lat, dx: r.dx, dy: r.dy, buttons: r.btn }))
+          : { seq: r.seq, latency_ns: r.lat, dx: r.dx, dy: r.dy, buttons: r.btn, ...(r.guess ? { guessed: true } : {}) }))
       };
     };
     if (a.hold) {

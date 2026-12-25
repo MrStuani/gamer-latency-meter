@@ -22,7 +22,7 @@ let startedAt = 0;
 let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 /* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
 /* detail = amostras que receberam o pacote de detalhes do CH32 (F3) */
-const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0, cut_hold: 0, detail: 0 });
+const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0, cut_hold: 0, detail: 0, guessed: 0 });
 let stCounters = emptyCounters();
 /* Último seq recebido. null = desconhecido (depois de "Limpar", ou firmware
    sem número de sessão); 0 = START com número confirmado: o próximo é o 1. */
@@ -43,17 +43,41 @@ function rxOnReply(t) {
     rxAwaitStart = false;
     rxSess = m[1] && Number(m[1]) > 0 ? Number(m[1]) : null;
     rxOpen = true;
+    statMode = "live"; statSess = rxSess; devBase = {}; devRaw = {};
     /* Com número, todo frame que passa é da sessão nova, que começa no seq 1.
        Sem número (v2.0.x) um frame antigo ainda pode chegar: seq desconhecido. */
     lastSeq = rxSess === null ? null : 0;
   } else if (/^#ACK (STOP|RESET)\b/.test(t)) {
     rxOpen = false;
+    /* O RESET zera os contadores do Pico, mas as amostras continuam no app. */
+    if (/^#ACK RESET/.test(t) && hasData(DATA)) statMode = "off";
   } else if (running && /^#ACK CONF /.test(t)) {
     /* O Pico mede com a configuração nova desde este ACK. Se ela é diferente
        da sessão, nada mais entra até o START da sessão nova (B1). */
     const cfg = parseAckConf(t);
-    if (cfg && !sameCfg(cfg, sessionCfg)) rxOpen = false;
+    if (cfg && !sameCfg(cfg, sessionCfg)) {
+      rxOpen = false;
+      if (!waiters.length) lateConf(cfg);        /* ninguém mais espera este ACK */
+    }
   }
+}
+/* De quem são os contadores do #STAT/#DET que chegam. "live": da medição na
+   tela; "sameSess": reconectou com amostras na tela, só valem os da mesma
+   sessão (um Pico reiniciado manda zeros); "off": depois do RESET. O #ACK START
+   volta a "live". */
+let statMode = "live";
+let statSess = null;
+function statAccepted(sess) {
+  if (rxAwaitStart || statMode === "off") return false;    /* START pendente: ainda são da anterior */
+  if (statMode === "sameSess") return sess !== null && sess === statSess;
+  return sess === null || rxSess === null || sess === rxSess;
+}
+/* O Pico só zera no START: depois de "Limpar", o que ele já tinha contado
+   (devBase) é descontado. */
+let devRaw = {}, devBase = {};
+function setDevCounter(key, raw) {
+  devRaw[key] = raw;
+  devInfo[key] = Math.max(0, raw - (devBase[key] || 0));
 }
 /* #DET (F3): detalhes do report vindos do CH32 pela UART do medidor. */
 const DET_KEYS = ["ok", "lost", "bad", "gap"];
@@ -113,11 +137,12 @@ function archiveSession() {
 }
 
 /* Junta uma sessão às guardadas, respeitando MAX_SESSIONS (a mais antiga sai). */
-function pushSession(s, quiet) {
+function pushSession(s, stored) {
+  if (!stored) { s.key = newKey(); s.dirty = true; }
   sessions.push(s);
   if (sessions.length > MAX_SESSIONS) {
-    sessions.splice(0, sessions.length - MAX_SESSIONS);
-    if (!quiet) log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
+    for (const old of sessions.splice(0, sessions.length - MAX_SESSIONS)) Store.del.add(old.key);
+    log.t(I18N.t("log.sessionDropped", { n: MAX_SESSIONS }));
   }
 }
 
@@ -125,7 +150,7 @@ function pushSession(s, quiet) {
 function deleteSession(id) {
   const i = sessions.findIndex((s) => s.id === id);
   if (i < 0) return false;
-  sessions.splice(i, 1);
+  Store.del.add(sessions.splice(i, 1)[0].key);
   storeSave();
   return true;
 }
@@ -133,6 +158,7 @@ function deleteSession(id) {
 /* Apaga todas as guardadas, na página e no navegador. */
 function forgetSessions() {
   sessions.length = 0;
+  Store.clear = true;
   storeSave();
 }
 
@@ -146,7 +172,7 @@ function setSessionMeta(id, key, value) {
   const s = id === currentSession.id ? currentSession : sessions.find((x) => x.id === id);
   if (!s) return false;
   s.meta[key] = Report.metaClean(value);
-  if (s !== currentSession) storeSave();
+  if (s !== currentSession) { s.dirty = true; storeSave(); }
   return true;
 }
 
@@ -154,7 +180,7 @@ const cleanName = (name) => String(name == null ? "" : name).replace(/[\u0000-\u
 function renameSession(id, name) {
   const clean = cleanName(name);
   if (id === currentSession.id) currentSession.name = clean;
-  else { const s = sessions.find((x) => x.id === id); if (s) { s.name = clean; storeSave(); } }
+  else { const s = sessions.find((x) => x.id === id); if (s) { s.name = clean; s.dirty = true; storeSave(); } }
 }
 
 /* Amostras de um eixo de uma sessão ou de um grupo (lista de ids). Uma sessão
@@ -178,14 +204,22 @@ function compareSessions(aId, bId, axis) {
 }
 
 /* D1: as sessões de um lado da comparação. Com o campo Mouse preenchido, todas
-   as que têm o mesmo mouse e amostras no eixo; sem ele, ou quando o outro lado
-   é o mesmo mouse (A contra A, para medir o piso), só a escolhida. */
+   as da mesma montagem (sameSetup) com amostras no eixo; sem ele, ou quando o
+   outro lado é a mesma montagem (A contra A, para medir o piso), só a escolhida. */
+/* Mesma montagem: o mesmo "o que foi medido" (menos a nota) e a mesma
+   configuração. A duração máxima só conta no modo h. */
+function sameSetup(a, b) {
+  const ma = a.meta || {}, mb = b.meta || {};
+  if (Report.META_KEYS.some((k) => k !== "note" && (ma[k] || "") !== (mb[k] || ""))) return false;
+  if (!a.cfg || !b.cfg) return !a.cfg && !b.cfg;
+  return CFG_KEYS.every((k) => a.cfg[k] === b.cfg[k] || (k === "hold_timeout_us" && a.cfg.mode !== "h"));
+}
 function sessionGroup(id, otherId, axis) {
   const me = findSession(id), other = findSession(otherId);
   const mouse = me && me.meta ? me.meta.mouse : "";
-  if (!mouse || (other && other.meta && other.meta.mouse === mouse)) return [id];
+  if (!mouse || (other && sameSetup(me, other))) return [id];
   return sessionList().filter((s) => s.id === id ||
-    (s.meta && s.meta.mouse === mouse && viewSamples(s.data, axis).length)).map((s) => s.id);
+    (sameSetup(me, s) && viewSamples(s.data, axis).length)).map((s) => s.id);
 }
 
 /* D1: B − A das medianas com intervalo de 95% (compare.js). opts: group (juntar
@@ -293,6 +327,8 @@ function clearData() {
   DATA.click.length = 0; DATA.motion.length = 0; DATA.hold.length = 0;
   stCounters = emptyCounters();
   lastSeq = null;
+  devBase = { ...devRaw };
+  if (statMode !== "live") statMode = "live";      /* sem amostras não há o que proteger */
   devInfo.order = 0; devInfo.stray = 0; devInfo.bounce = 0;
   for (const k of LOSS_KEYS) devInfo[k] = 0;
   Object.assign(devInfo, emptyDet());
@@ -322,7 +358,8 @@ function reportContext() {
    sessions@1 com a lista de relatórios. Importar lê os dois e o report@1. */
 const SESS_SCHEMA = "gamer-latency-meter/sessions@1";
 const REPORT_SCHEMAS = ["gamer-latency-meter/report@1", "gamer-latency-meter/report@2", "gamer-latency-meter/report@3"];
-const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+/* cabe o maior "exportar todas": MAX_SESSIONS + 1 sessões de MAX_SAMPLES no modo h */
+const IMPORT_MAX_BYTES = 256 * 1024 * 1024;
 
 function sessionContext(s) {
   return { data: s.data, counters: s.counters || {}, config: s.cfg || {}, dev: s.dev || {},
@@ -338,7 +375,7 @@ function sessionJson(id) {
 function allSessionsJson() {
   const list = sessionList().filter((s) => hasData(s.data));
   return JSON.stringify({ schema: SESS_SCHEMA, exported_at: new Date().toISOString(),
-                          reports: list.map((s) => JSON.parse(sessionJson(s.id))) }, null, 2) + "\n";
+                          reports: list.map((s) => JSON.parse(sessionJson(s.id))) }) + "\n";
 }
 
 /* Validação do que vem de fora: qualquer campo fora do esperado recusa o
@@ -368,6 +405,7 @@ function readingsFrom(ax) {
       const i16 = (v) => Number.isInteger(v) && v >= -32768 && v <= 32767;
       if (!i16(r.dx) || !i16(r.dy) || !Number.isInteger(r.buttons) || r.buttons < 0 || r.buttons > 255) throw new Error("readings.detail");
       out.dx = r.dx; out.dy = r.dy; out.btn = r.buttons;
+      if (r.guessed === true) out.guess = 1;
     }
     return out;
   });
@@ -417,8 +455,20 @@ function sessionFromReport(j) {
   }
 }
 
-/* Texto de um arquivo importado. Devolve { ok, bad } (relatórios aceitos e
-   recusados) ou { ok: 0, bad: 0, error: true } se o arquivo não é nosso. */
+/* A mesma medição já está no app? Uma cópia contaria como sessão independente
+   na comparação. Resumo (FNV-1a) das leituras e, se os dois têm, o início. */
+function dataSig(d) {
+  let h = 2166136261;
+  const mix = (v) => { h = Math.imul(h ^ (v | 0), 16777619); h ^= h >>> 15; };
+  for (const [arr, keys] of [[d.click, ["seq", "lat"]], [d.motion, ["seq", "lat"]], [d.hold || [], ["seq", "holdT1", "holdT0", "press"]]]) {
+    mix(arr.length);
+    for (const r of arr) for (const k of keys) mix(r[k]);
+  }
+  return h >>> 0;
+}
+
+/* Texto de um arquivo importado. Devolve { ok, bad, dup } (relatórios aceitos,
+   recusados e repetidos) ou { ok: 0, bad: 0, error: true } se o arquivo não é nosso. */
 function importSessionsText(text) {
   let j = null;
   try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -426,23 +476,37 @@ function importSessionsText(text) {
   if (j && j.schema === SESS_SCHEMA && Array.isArray(j.reports)) list = j.reports;
   else if (j && REPORT_SCHEMAS.includes(j.schema)) list = [j];
   if (!list) { log.e(I18N.t("log.importBad")); return { ok: 0, bad: 0, error: true }; }
-  let ok = 0, bad = 0;
+  let ok = 0, bad = 0, dup = 0;
+  const known = sessionList().filter((s) => hasData(s.data)).map((s) => ({ sig: dataSig(s.data), at: s.startedAt }));
   for (const r of list) {
     const s = sessionFromReport(r);
     if (!s) { bad++; continue; }
+    if (hasData(s.data)) {
+      const me = { sig: dataSig(s.data), at: s.startedAt };
+      if (known.some((k) => k.sig === me.sig && (!k.at || !me.at || k.at === me.at))) { dup++; continue; }
+      known.push(me);
+    }
     s.id = ++sessionSeq;
     pushSession(s);
     ok++;
   }
   (bad ? log.e : log.m)(I18N.t("log.imported", { ok, bad }));
+  if (dup) log.m(I18N.t("log.importDup", { n: dup }));
   storeSave();
-  return { ok, bad };
+  return { ok, bad, dup };
 }
 
 /* ======================= guardar no navegador (IndexedDB) ======================= */
 /* As sessões guardadas sobrevivem a fechar a página. Sem IndexedDB (modo
    privado, bloqueado) o app segue só em memória e avisa (sess.storeOff). */
-const Store = { ok: null, db: null, timer: null };
+const Store = { ok: null, db: null, timer: null, del: new Set(), clear: false };
+
+/* Cada sessão tem a própria chave no banco e só o que mudou é gravado: outra aba
+   aberta não perde as dela. Começa pela hora, para voltar na ordem em que foi
+   guardada. Registros antigos têm chaves 0, 1, ... e vêm antes. */
+let keySeq = 0;
+const newKey = () => Date.now().toString(36).padStart(9, "0") + "-" + (++keySeq).toString(36).padStart(5, "0") +
+                     "-" + Math.random().toString(36).slice(2, 10);
 
 function storeOff() {
   Store.ok = false; Store.db = null;
@@ -472,11 +536,16 @@ function storeInit() {
 function storeLoad() {
   return new Promise((resolve, reject) => {
     try {
-      const req = Store.db.transaction("sessions", "readonly").objectStore("sessions").getAll();
-      req.onerror = reject;
+      const st = Store.db.transaction("sessions", "readonly").objectStore("sessions");
+      const keys = st.getAllKeys(), req = st.getAll();     /* mesma transação, mesma ordem */
+      req.onerror = keys.onerror = reject;
       req.onsuccess = (e) => {
         const recs = Array.isArray(e.target.result) ? e.target.result : [];
-        for (const rec of recs) { const s = sessionFromRecord(rec); if (s) pushSession(s, true); }
+        recs.forEach((rec, i) => {
+          const s = sessionFromRecord(rec);
+          if (s) { s.key = keys.result[i]; pushSession(s, true); }
+        });
+        storeSave();
         /* a atual (vazia) fica com o número depois das restauradas */
         if (recs.length && !hasData(DATA)) currentSession.id = ++sessionSeq;
         resolve();
@@ -518,17 +587,29 @@ function storeSave() {
   Store.timer = setTimeout(storeFlush, 300);
 }
 
-/* Grava agora: a lista inteira substitui a anterior. Sempre resolve. */
+/* Grava agora só o que mudou. Sempre resolve; se falhar, fica para a próxima. */
 function storeFlush() {
   clearTimeout(Store.timer);
-  if (!Store.ok) return Promise.resolve();
+  const put = sessions.filter((s) => s.dirty), del = [...Store.del], clear = Store.clear;
+  if (!Store.ok || !(put.length || del.length || clear)) return Promise.resolve();
+  put.forEach((s) => { s.dirty = false; });
+  Store.del.clear(); Store.clear = false;
   return new Promise((resolve) => {
-    const fail = () => { log.e(I18N.t("log.storeFail")); resolve(); };
+    let failed = false;
+    const fail = () => {
+      if (failed) return;                        /* onerror e onabort vêm os dois */
+      failed = true;
+      put.forEach((s) => { s.dirty = true; });
+      del.forEach((k) => Store.del.add(k));
+      Store.clear = Store.clear || clear;
+      log.e(I18N.t("log.storeFail")); resolve();
+    };
     try {
       const tx = Store.db.transaction("sessions", "readwrite");
       const st = tx.objectStore("sessions");
-      st.clear();
-      sessions.forEach((s, i) => st.put(toRecord(s), i));
+      if (clear) st.clear();
+      del.forEach((k) => st.delete(k));
+      put.forEach((s) => st.put(toRecord(s), s.key));
       tx.oncomplete = () => resolve();
       tx.onerror = tx.onabort = fail;
     } catch (e) { fail(); }

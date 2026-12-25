@@ -72,7 +72,8 @@ cair; o valor absoluto pode mudar.
 ## 3. Mouse de 1 kHz nos modos `bInterval` e 8 kHz (A2)
 
 **Como.** Use um mouse Full Speed de 1 kHz (ou um High Speed com
-`bInterval` > 1). Compile o CH32 normal e com `make POLL=8k`. No 8k, o FS
+`bInterval` > 1). Compile o CH32 normal e com `make POLL=8k` (ou `.\build.ps1 -Poll8k`,
+que gera o `...-8k.hex`). No 8k, o FS
 continua a 1 kHz desde o C2; só o HS vai a 8 kHz.
 
 **Esperado.** No `bInterval`, a linha `[poll]` diz `every 1000 us` para FS.

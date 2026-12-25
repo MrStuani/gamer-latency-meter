@@ -11,6 +11,8 @@
  *     DET_SYNC_MAX_US, fixa offset = contador do CH32 - indice da borda;
  *   - dai em diante, indice = contador do pacote - offset: um pacote perdido
  *     nao desalinha os seguintes;
+ *   - dois pacotes seguidos, logo apos uma borda, com indice menor que o dela
+ *     (borda a mais no Pico, ou CH32 reiniciado) refazem o offset;
  *   - amostra sem pacote em DET_WAIT_US conta como detalhe perdido.
  *
  * Codigo puro, sem pico-sdk (testado em tests/detail.test.c).
@@ -55,6 +57,7 @@ typedef struct {
     uint32_t edges, last_edge_us;
     bool     have_edge, synced;
     uint8_t  offset;
+    uint8_t  behind;                   /* pacotes seguidos que apontam para antes da ultima borda */
     bool     have_pseq;
     uint8_t  pseq;
     struct { uint32_t seq, edge, us; } w[DET_WAIT_N];

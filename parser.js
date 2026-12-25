@@ -24,6 +24,7 @@ function resetParser() {
   rxBuf = new Uint8Array(0);
   oldFwWarned = false;
   rxOpen = true; rxSess = null; rxAwaitStart = false;
+  if (statMode === "live" && hasData(DATA)) statMode = "sameSess";
 }
 
 /* Frame de outra sessão (ainda no anel do Pico) ou fora da medição: não é
@@ -73,14 +74,18 @@ function handleHold(f) {
 /* F3: dx, dy e botões do report que gerou a borda T1 de uma amostra. Chega
    logo depois do frame dela: procura do fim para o começo, num trecho curto. */
 const DETAIL_SEARCH = 512;
+const DETAIL_F_GUESSED = 4;   // o CH32 não entendeu o descritor do mouse: dx/dy adivinhados
 function handleDetail(d) {
-  if (!frameWanted(d)) return;
+  /* O detalhe vem depois da amostra: o da última chega com a entrada já fechada
+     (parar após N). Basta ser da sessão; a procura pelo seq faz o resto. */
+  if (rxAwaitStart || (rxSess === null ? !rxOpen : d.sess !== rxSess)) return;
   for (const axis of ["motion", "click"]) {
     const arr = DATA[axis];
     for (let i = arr.length - 1; i >= 0 && i >= arr.length - DETAIL_SEARCH; i--) {
       if (arr[i].seq !== d.seq) continue;
       if (arr[i].dx === undefined) stCounters.detail++;
       arr[i].dx = d.dx; arr[i].dy = d.dy; arr[i].btn = d.btn;
+      if ((d.flags & DETAIL_F_GUESSED) && !arr[i].guess) { arr[i].guess = 1; stCounters.guessed++; }
       detailVersion++;
       return;
     }
@@ -125,11 +130,10 @@ function parseStat(t) {
   /* sess (v2.1.0): os contadores são da sessão que o core 1 já zerou. Um STAT de
      outra sessão (antes de o START rodar no core 1) só atualiza o hz. */
   const s = /\bsess=(\d+)/.exec(t);
-  const otherSess = s && rxSess !== null && Number(s[1]) !== rxSess;
+  const mine = statAccepted(s ? Number(s[1]) : null);
   while ((m = re.exec(t)) !== null) {
     if (m[1] === "hz") devInfo.hz = Number(m[2]) || null;
-    /* Com o START pendente, os contadores ainda são da medição anterior. */
-    else if (STAT_COUNTERS.includes(m[1]) && !rxAwaitStart && !otherSess) devInfo[m[1]] = Number(m[2]) || 0;
+    else if (STAT_COUNTERS.includes(m[1]) && mine) setDevCounter(m[1], Number(m[2]) || 0);
   }
   /* Borda perdida no medidor: avisa uma vez por aumento, não a cada STAT. */
   const loss = devLoss(devInfo);
@@ -143,10 +147,9 @@ function parseStat(t) {
 function parseDet(t) {
   const kv = {};
   for (const m of t.matchAll(/(\w+)=(\d+)/g)) kv[m[1]] = Number(m[2]);
-  if (kv.sess !== undefined && rxSess !== null && kv.sess !== rxSess) return;
-  if (rxAwaitStart) return;
+  if (!statAccepted(kv.sess === undefined ? null : kv.sess)) return;
   devInfo.det_on = kv.on ? 1 : 0;
-  for (const k of DET_KEYS) devInfo["det_" + k] = kv[k] || 0;
+  for (const k of DET_KEYS) setDevCounter("det_" + k, kv[k] || 0);
 }
 
 /* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF), o mesmo de proto.c. */

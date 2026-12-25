@@ -109,9 +109,12 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
        the 8 kHz ISR shares during a re-enumeration. Called only from the main
        loop (enumeration), never from an interrupt, so it is never re-entered. */
     static hid_report_state_t reps[ HID_MAX_REPORTS ];
-    /* Usages are kept as 32 bits: page << 16 | usage. A 1- or 2-byte Usage
-       takes the Usage Page in force; a 4-byte one carries its own page. */
+    /* Usages are kept as 32 bits: page << 16 | usage. A 4-byte Usage carries
+       its own page (bit n of own_page); a 1- or 2-byte one takes the Usage
+       Page in force at the Main item (HID 1.11, 6.2.2.8), so the page is only
+       added there: "Usage X, Usage Y, Usage Page, Input" is valid. */
     static uint32_t usages[ HID_MAX_USAGES ];
+    uint32_t own_page = 0;
     /* Push/Pop save and restore the whole global state, Report ID included. */
     static struct
     {
@@ -216,10 +219,14 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
         }
         else if( btype == 0x02 ) /* Local item */
         {
-            uint32_t u = ( dlen == 4 ) ? data : ( ( (uint32_t)usage_page << 16 ) | ( data & 0xFFFFu ) );
+            uint32_t u = data;   /* 1 or 2 bytes: no page yet */
 
             if( ( btag == 0x0 ) && ( n_usage < HID_MAX_USAGES ) ) /* Usage */
             {
+                if( dlen == 4 )
+                {
+                    own_page |= 1ul << n_usage;
+                }
                 usages[ n_usage++ ] = u;
             }
             else if( btag == 0x1 ) /* Usage Minimum */
@@ -232,6 +239,10 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
                 uint32_t v;
                 for( v = usage_min; ( v <= u ) && ( n_usage < HID_MAX_USAGES ); v++ )
                 {
+                    if( dlen == 4 )
+                    {
+                        own_page |= 1ul << n_usage;
+                    }
                     usages[ n_usage++ ] = v;
                 }
                 have_min = 0;
@@ -239,6 +250,13 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
         }
         else if( btype == 0x00 ) /* Main item */
         {
+            for( k = 0; k < n_usage; k++ )
+            {
+                if( !( own_page & ( 1ul << k ) ) )
+                {
+                    usages[ k ] |= (uint32_t)usage_page << 16;
+                }
+            }
             if( ( btag == 0x8 ) && ( cur != NULL ) ) /* Input */
             {
                 uint8_t  constant = ( dlen ? desc[ i + 1 ] : 0 ) & 0x01;
@@ -288,6 +306,7 @@ uint8_t HID_ParseMouseLayout( const uint8_t *desc, uint16_t len, hid_mouse_layou
                 }
                 cur->bit_off = (uint16_t)next;
             }
+            own_page = 0;
             n_usage  = 0; /* local usages are reset on every Main item */
             have_min = 0;
         }

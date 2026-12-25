@@ -51,7 +51,7 @@ export const frames = (list) => {
 };
 
 /* IndexedDB falso, em memória, com o pouco que o app usa (open, createObjectStore,
-   transaction, put, clear, getAll). `shared` é o "disco": passe o mesmo para
+   transaction, put, delete, clear, getAll, getAllKeys). `shared` é o "disco": passe o mesmo para
    dois apps e o segundo encontra o que o primeiro gravou (recarregar a página). */
 export function fakeIndexedDB(shared = new Map()) {
   const later = (f) => setTimeout(f, 0);
@@ -66,15 +66,19 @@ export function fakeIndexedDB(shared = new Map()) {
           transaction(n) {
             const st = shared.get(n);
             const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+            /* ordem das chaves do IndexedDB: números antes de textos */
+            const order = ([a], [b]) => (typeof a === typeof b ? (a < b ? -1 : a > b ? 1 : 0) : typeof a === "number" ? -1 : 1);
+            const list = (pick) => {
+              const r = {};
+              later(() => { r.result = [...st.entries()].sort(order).map(pick); r.onsuccess && r.onsuccess({ target: r }); });
+              return r;
+            };
             tx.objectStore = () => ({
               put(v, k) { st.set(k, structuredClone(v)); return {}; },
               clear() { st.clear(); return {}; },
-              getAll() {
-                const r = {};
-                later(() => { r.result = [...st.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => structuredClone(v));
-                              r.onsuccess && r.onsuccess({ target: r }); });
-                return r;
-              }
+              delete(k) { st.delete(k); return {}; },
+              getAll() { return list(([, v]) => structuredClone(v)); },
+              getAllKeys() { return list(([k]) => k); }
             });
             setTimeout(() => tx.oncomplete && tx.oncomplete(), 1);
             return tx;

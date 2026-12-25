@@ -34,6 +34,7 @@ void det_reset(det_t *d, uint8_t axis) {
     d->edges = 0;
     d->have_edge = false;
     d->synced = false;
+    d->behind = 0;
     d->nw = 0;
 }
 
@@ -75,12 +76,21 @@ static void on_packet(det_t *d, const det_pkt_t *p, uint32_t now_us) {
     uint8_t cnt  = d->axis == DET_F_CLICK ? p->cnt_click : p->cnt_motion;
     uint8_t last = (uint8_t)(d->edges - 1u);
 
+    bool near = (uint32_t)(now_us - d->last_edge_us) <= DET_SYNC_MAX_US;
+    if (d->synced && near) {
+        /* Um pacote atrasado aponta para uma borda anterior; dois seguidos sao os
+           contadores que discordam. */
+        if ((int8_t)(uint8_t)(cnt - d->offset - last) >= 0) d->behind = 0;
+        else if (++d->behind >= 2) d->synced = false;
+    }
+
     if (!d->synced) {
         /* So a borda mais recente, e so se ela acabou de acontecer: o pacote
            chega ~55 us depois dela, e a seguinte (8 kHz) so 125 us depois. */
-        if ((uint32_t)(now_us - d->last_edge_us) > DET_SYNC_MAX_US) return;
+        if (!near) return;
         d->offset = (uint8_t)(cnt - last);
         d->synced = true;
+        d->behind = 0;
     }
 
     uint8_t idx = (uint8_t)(cnt - d->offset);

@@ -67,10 +67,11 @@ function refreshStats() {
 /* Avisos que mudam a leitura do resultado (borda perdida, corte), na tela. */
 function dataWarnings() {
   const w = devLoss(devInfo) > 0 ? [I18N.t("rep.lossAlert")] : [];
-  for (const axis of ["click", "motion"]) {
+  for (const [axis, mode] of [["click", "cfg.mode.c"], ["motion", "cfg.mode.m"], ["hold", "cfg.mode.h"]]) {
     const n = stCounters["cut_" + axis];
-    if (n) w.push(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c") + ": " + I18N.t("rep.cut", { n }));
+    if (n) w.push(I18N.t(mode) + ": " + I18N.t("rep.cut", { n }));
   }
+  if (stCounters.guessed) w.push(I18N.t("rep.guessed", { n: stCounters.guessed }));
   return w;
 }
 
@@ -114,8 +115,12 @@ async function applyConf() {
    do START para nenhuma amostra nova cair no meio dela. A sessão nova leva a
    configuração que o dispositivo confirmou. Lança em #ERR ou sem resposta. */
 async function openSession() {
+  const before = currentSession.id;
   archiveSession();
+  /* "O que foi medido" estava na medição atual: passa para a nova */
+  if (currentSession.id !== before && Number($("meta-sess").value) === before) $("meta-sess").value = "";
   clearData();
+  renderMetaForm(sessionList());
   sessionCfg = deviceCfg;
   rxOpen = false;                     /* até o ACK, todo frame é da sessão anterior; */
   rxAwaitStart = true;                /* o ACK reabre (rxOnReply, no parser) */
@@ -160,6 +165,16 @@ async function applyConfButton() {
   } catch (e) {
     log.e(e.message);
   }
+  redraw();
+}
+
+/* O #ACK CONF de uma configuração diferente chegou depois do tempo de espera, com
+   a medição rodando (chamado pelo parser): o Pico já mede com ela, então abre a
+   sessão nova, como o Aplicar faria. */
+async function lateConf(cfg) {
+  deviceCfg = cfg;
+  try { await openSession(); renderSessions(); }
+  catch (e) { log.e(e.message); }
   redraw();
 }
 
@@ -244,13 +259,13 @@ function renderSessions() {
   $("cmp-rows").innerHTML = compareSessions(ga, gb, axis).map((r) =>
     `<tr><th>${esc(I18N.t(COMPARE_LABEL[r.key]))}</th><td>${esc(fmt(r.key, r.a))}</td>` +
     `<td>${esc(fmt(r.key, r.b))}</td><td>${esc(fmtDelta(r.key, r.delta))}</td></tr>`).join("");
-  showVerdict(v, floorNs);
+  showVerdict(v, floorNs, axis);
 }
 
 /* D1: veredito da comparação e o aviso que muda a leitura dele. */
 const signedUs = (ns) => (ns > 0 ? "+" : ns < 0 ? "\u2212" : "") + fmtUs(Math.abs(ns));
 let lastVerdict = null;
-function showVerdict(v, floorNs) {
+function showVerdict(v, floorNs, axis) {
   lastVerdict = v;
   const warn = $("cmp-warn");
   if (!v) {
@@ -258,7 +273,10 @@ function showVerdict(v, floorNs) {
     warn.textContent = ""; warn.classList.add("hidden");
     return;
   }
-  const word = v.verdict === "a" ? I18N.t("cmp.aFaster") : v.verdict === "b" ? I18N.t("cmp.bFaster")
+  /* uma duração menor não é um dispositivo mais rápido */
+  const dur = axis === "hold_t1" || axis === "hold_t0";
+  const word = v.verdict === "a" ? I18N.t(dur ? "cmp.aShorter" : "cmp.aFaster")
+    : v.verdict === "b" ? I18N.t(dur ? "cmp.bShorter" : "cmp.bFaster")
     : v.byFloor ? I18N.t("cmp.tieFloor", { f: fmtUs(floorNs) }) : I18N.t("cmp.tie");
   $("cmp-verdict").textContent =
     I18N.t("cmp.verdict", { d: signedUs(v.diff), lo: signedUs(v.lo), hi: signedUs(v.hi), v: word }) +
@@ -406,6 +424,7 @@ function applyPreset(key) {
   $("cfg-t0pull").value = p.t0pull;
   $("cfg-edge").value = p.edge;
   if (p.mode) $("cfg-mode").value = p.mode;
+  holdoffBefore = p.mode === "h" && holdoffMs() > HOLD_HOLDOFF_MAX ? $("cfg-holdoff").value : null;
   $("cfg-holdoff").value = p.holdoff;
   holdUi();
   cfgNote();
@@ -444,6 +463,7 @@ async function resetDevice() {
   $("cfg-edge").value = FW_DEFAULT.edge;
   $("cfg-mode").value = FW_DEFAULT.mode;
   $("cfg-holdoff").value = FW_DEFAULT.holdoff_ms;
+  holdoffBefore = null;
   $("cfg-timeout").value = FW_DEFAULT.timeout_us;
   $("cfg-rest").value = FW_DEFAULT.rest_ms;
   $("cfg-quiet").value = FW_DEFAULT.quiet_ms;
@@ -461,6 +481,25 @@ function holdUi() {
   const h = $("cfg-mode").value === "h";
   for (const id of ["cfg-metric-wrap", "cfg-holdmax-wrap", "hold-note"]) $(id).classList.toggle("hidden", !h);
   for (const id of ["flt-wrap"]) $(id).classList.toggle("hidden", h);
+}
+
+/* No modo h o holdoff faz o debounce da soltura: os 200 ms do clique engoliriam
+   todo toque curto. Ao entrar nele um holdoff grande vira o do preset de tecla;
+   ao sair, volta o que estava. */
+const HOLD_HOLDOFF_MAX = 50;     // ms
+let holdoffBefore = null;
+function onModeChange() {
+  const f = $("cfg-holdoff");
+  if ($("cfg-mode").value === "h") {
+    if (holdoffMs() > HOLD_HOLDOFF_MAX) { holdoffBefore = f.value; f.value = PRESETS.key.holdoff; }
+  } else if (holdoffBefore !== null) {
+    if (holdoffMs() === PRESETS.key.holdoff) f.value = holdoffBefore;
+    holdoffBefore = null;
+  }
+  holdUi();
+  cfgNote();
+  lastRedraw = 0;
+  redraw();
 }
 
 /* ============================ autoteste (F1) ============================ */
@@ -667,7 +706,7 @@ function bindUI() {
   };
   $("btn-reset").onclick = resetDevice;
   $("btn-selftest").onclick = runSelftest;
-  $("cfg-mode").addEventListener("change", () => { holdUi(); lastRedraw = 0; redraw(); });
+  $("cfg-mode").addEventListener("change", onModeChange);
   $("cfg-metric").addEventListener("change", () => { lastRedraw = 0; redraw(); });
   const onFilter = () => { setMotionFilter($("flt-min").value, $("flt-max").value); lastRedraw = 0; redraw(); };
   $("flt-min").addEventListener("change", onFilter);

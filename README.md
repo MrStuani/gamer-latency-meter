@@ -351,7 +351,8 @@ prescaler; the pulse rises 1 tick, ~1&nbsp;µs, after the ISR starts the timer, 
 HID polling follows the device's `bInterval`, like a PC: 8&nbsp;kHz for a
 high-speed mouse with `bInterval=1`, 1&nbsp;kHz for a full-speed one. The poll
 goes out ~10&nbsp;µs after the USB SOF, so its phase no longer changes at every
-boot. Build with `make POLL=8k` to poll every high-speed device at 8&nbsp;kHz
+boot. Build with `make POLL=8k` (or `.\build.ps1 -Poll8k`; the output is
+`ch32v307-usbhid-latency-8k.hex`) to poll every high-speed device at 8&nbsp;kHz
 as before; full- and low-speed devices stay at 1&nbsp;kHz (a low-speed IN takes
 ~116&nbsp;µs and would not fit in 125&nbsp;µs).
 The boot log says which one is running: `[poll] locked to SOF ...`, or a warning

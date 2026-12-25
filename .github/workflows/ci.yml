@@ -48,6 +48,9 @@ jobs:
       - name: Autoteste pelo app (F1)
         run: node tests/fase_f.test.mjs
 
+      - name: Achados da revisão final (app)
+        run: node tests/fase_g.test.mjs
+
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
 
@@ -91,8 +94,8 @@ jobs:
         working-directory: firmware-ch32v307
         run: |
           make STOCK=1
-          make clean
           make STOCK=1 POLL=8k
+          if cmp -s ch32v307-usbhid-latency-stock.bin ch32v307-usbhid-latency-8k-stock.bin; then echo "8k = bInterval"; exit 1; fi
           make clean
           test -z "$(find . -name '*.o')"
 

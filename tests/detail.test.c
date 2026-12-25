@@ -159,6 +159,35 @@ static void test_desync(void) {
     CHECK("borda do futuro: não liga, dessincroniza", ng == 1 && !D.synced, "ng=%d synced=%d", ng, D.synced);
 }
 
+/* Contadores que discordam para trás: uma borda T1 a mais no Pico (ruído), ou o
+   CH32 reiniciado. Depois de dois pacotes seguidos fora, a sincronia se refaz. */
+static void test_resync_behind(void) {
+    fresh(DET_F_CLICK);
+    uint32_t t = 100000;
+    uint32_t e = det_edge(&D, t); det_sample(&D, 1, e, t); report(t + 55, 0, 0, 1, DETAIL_F_CLICK);
+    det_edge(&D, t + 50000);                             /* ruído: o CH32 não contou */
+    for (uint32_t k = 2; k <= 6; k++) {
+        t += 200000;
+        e = det_edge(&D, t); det_sample(&D, k, e, t); report(t + 55, 0, 0, k, DETAIL_F_CLICK);
+        det_poll(&D, t + DET_WAIT_US + 100);
+    }
+    CHECK("borda a mais: só a primeira amostra perde o detalhe", D.ok == 5 && D.lost == 1, "ok=%u lost=%u", D.ok, D.lost);
+    int good = 1;
+    for (int i = 0; i < ng; i++) good &= G[i].seq == G[i].p.buttons;
+    CHECK("borda a mais: nenhum detalhe trocado", good, "-");
+
+    fresh(DET_F_MOTION);                                 /* 8 kHz contínuo, todas viram amostra */
+    t = 5000000;
+    for (int k = 0; k < 40; k++, t += 125) {
+        if (k == 10) det_edge(&D, t - 60);
+        e = det_edge(&D, t); det_sample(&D, 1000 + k, e, t); report(t + 55, 1000 + k, 0, 0, DETAIL_F_MOTION);
+        det_poll(&D, t + 60);
+    }
+    int wrong = 0;
+    for (int i = 0; i < ng; i++) wrong += (int)G[i].seq != G[i].p.dx;
+    CHECK("movimento: no máximo um detalhe trocado", wrong <= 1 && ng >= 38, "trocados=%d ng=%d", wrong, ng);
+}
+
 /* Ruído antes e um byte trocado: ressincroniza no próximo 0xA5. */
 static void test_framing(void) {
     fresh(DET_F_CLICK);
@@ -191,6 +220,7 @@ int main(void) {
     test_no_uart();
     test_sync_window();
     test_desync();
+    test_resync_behind();
     test_framing();
     test_frame();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);

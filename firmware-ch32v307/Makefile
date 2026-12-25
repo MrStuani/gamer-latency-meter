@@ -16,7 +16,10 @@ LD      = "$(BIN)$(PREFIX)gcc"
 OBJCOPY = "$(BIN)$(PREFIX)objcopy"
 SIZE    = "$(BIN)$(PREFIX)size"
 
-TARGET  = ch32v307-usbhid-latency
+# Each variant has its own objects and output (ch32v307-usbhid-latency-8k.hex,
+# -stock.elf...): switching options never reuses objects built with others.
+VARIANT = $(if $(filter 8k,$(POLL)),-8k)$(if $(filter 1,$(STOCK)),-stock)
+TARGET  = ch32v307-usbhid-latency$(VARIANT)
 DEFS    = -DCH32V30x_D8C -DCDC_PRINT
 # make POLL=8k  polls every device at 8 kHz instead of following bInterval
 ifeq ($(POLL),8k)
@@ -81,17 +84,17 @@ SRC_APP = \
 SRC = $(SRC_CORE) $(SRC_PERIPH) $(SRC_USB) $(SRC_APP)
 SRC_ASM_LIST = $(SRC_ASM)
 
-OBJ  = $(SRC:.c=.o)
-OBJ += $(SRC_ASM_LIST:.S=.o)
+OBJ  = $(SRC:.c=$(VARIANT).o)
+OBJ += $(SRC_ASM_LIST:.S=$(VARIANT).o)
 
 .PHONY: all clean size
 
 all: $(TARGET).elf $(TARGET).hex $(TARGET).bin size
 
-%.o: %.c
+%$(VARIANT).o: %.c
 	$(CC) -c $(CFLAGS) $< -o $@
 
-%.o: %.S
+%$(VARIANT).o: %.S
 	$(AS) -c $(ASFLAGS) $< -o $@
 
 $(TARGET).elf: $(OBJ)
@@ -106,7 +109,10 @@ $(TARGET).bin: $(TARGET).elf
 size: $(TARGET).elf
 	$(SIZE) $<
 
-CLEAN_FILES = $(OBJ) $(TARGET).elf $(TARGET).hex $(TARGET).bin $(TARGET).map
+# clean removes every variant
+VARIANTS    = .o -8k.o -stock.o -8k-stock.o
+CLEAN_FILES = $(foreach v,$(VARIANTS),$(SRC:.c=$(v)) $(SRC_ASM_LIST:.S=$(v)) \
+	$(foreach e,elf hex bin map,ch32v307-usbhid-latency$(v:.o=.$(e))))
 clean:
 ifeq ($(OS),Windows_NT)
 	-del /Q /F $(subst /,\,$(CLEAN_FILES)) 2>nul

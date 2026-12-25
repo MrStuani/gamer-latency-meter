@@ -179,6 +179,15 @@ static const uint8_t PUSH_POP[] = {
     0xC0, 0xC0
 };
 
+/* Usage X/Y declarados antes da Usage Page: vale a página em vigor no Input. */
+static const uint8_t USAGE_BEFORE_PAGE[] = {
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x08, 0x15, 0x00, 0x25, 0x01, 0x95, 0x08, 0x75, 0x01, 0x81, 0x02,
+    0x09, 0x30, 0x09, 0x31, 0x05, 0x01,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
+    0xC0, 0xC0
+};
+
 /* C4.3: usages de 32 bits com a página embutida (0x0001_0030 / 0x0001_0031)
    com a Usage Page global apontando para o fabricante. */
 static const uint8_t EXTENDED_USAGES[] = {
@@ -293,6 +302,7 @@ int main(void)
     /* C4: descritores válidos que o parser recusava */
     expect_layout("C4 X/Y por Usage Minimum/Maximum", XY_USAGE_MINMAX, sizeof XY_USAGE_MINMAX, 0, 0, 8, 16, 8, 1);
     expect_layout("C4 Push/Pop", PUSH_POP, sizeof PUSH_POP, 0, 0, 24, 32, 8, 1);
+    expect_layout("Usage antes da Usage Page", USAGE_BEFORE_PAGE, sizeof USAGE_BEFORE_PAGE, 0, 0, 8, 16, 8, 1);
     expect_layout("C4 usages de 32 bits com pagina", EXTENDED_USAGES, sizeof EXTENDED_USAGES, 0, 0, 8, 16, 8, 1);
     {
         static uint8_t big[400];

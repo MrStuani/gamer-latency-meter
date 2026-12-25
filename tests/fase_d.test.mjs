@@ -227,10 +227,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
      C.get("sessions[0].name") === "Mouse <b>A</b>" && C.get("sessions[0].meta.mouse") === "X \"1\"" &&
      C.get("sessions[0].cfg.holdoff_us") === A.get("sessions[0].cfg.holdoff_us") &&
      C.get("sessions[0].cfg.mode") === "c", [p50(C, 0), p50(A, 0)]);
-  ok("D2 importar um report@2 solto", C.get("importSessionsText")(A.get("sessionJson")(sid)).ok === 1 &&
+  /* outra medição: a mesma seria ignorada como repetida (fase_g, G14) */
+  let nVar = 0;
+  const variant = (j) => { j.axes.click.readings[0].latency_ns += ++nVar; return j; };
+  const other = () => variant(JSON.parse(A.get("sessionJson")(sid)));
+  ok("D2 importar um report@3 solto", C.get("importSessionsText")(JSON.stringify(other())).ok === 1 &&
      C.get("sessions.length") === 3);
   /* report@1 (sem meta) continua sendo lido */
-  const old = JSON.parse(A.get("sessionJson")(sid));
+  const old = other();
   old.schema = "gamer-latency-meter/report@1"; delete old.meta;
   ok("D2 lê report@1", C.get("importSessionsText")(JSON.stringify(old)).ok === 1 &&
      C.get("sessions[3].meta.mouse") === "");
@@ -248,10 +252,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   evil2.config.mode = "<img src=x onerror=alert(1)>";
   ok("D2 config inválida recusa o relatório", bad(JSON.stringify(evil2)).bad === 1);
   const mixed = JSON.parse(A.get("allSessionsJson()"));
+  variant(mixed.reports[0]);
   mixed.reports[1].axes = "nada";
   ok("D2 pacote com um ruim: importa o bom, conta o ruim", (() => { const x = bad(JSON.stringify(mixed)); return x.ok === 1 && x.bad === 1; })());
   ok("D2 só o bom entrou", C.get("sessions.length") === n0 + 1);
-  const evil3 = JSON.parse(A.get("sessionJson")(sid));
+  const evil3 = other();
   evil3.session = "<img src=x onerror=alert(1)>" + "y".repeat(100);
   evil3.meta.note = "<script>alert(1)</script>";
   C.get("importSessionsText")(JSON.stringify(evil3));
