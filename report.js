@@ -6,6 +6,13 @@
 /* en-US até as chaves rep.* chegarem ao i18n.js (fallback automático). */
 const REP_DEFAULTS = {
   "rep.title": "MOUSE LATENCY REPORT",
+  "rep.titleHold": "HOLD DURATION REPORT",
+  "metric.hold_t1": "Reported hold (T1)",
+  "metric.hold_t0": "Physical hold (T0)",
+  "metric.press": "Press latency",
+  "metric.release": "Release latency",
+  "cfg.mode.h": "Hold duration (T0 + T1_CLICK, both edges)",
+  "cfg.holdmax.label": "Longest hold (ms)",
   "rep.axis.click": "CLICK (T1_CLICK)",
   "rep.axis.motion": "MOTION (T1_MOTION)",
   "rep.noData": "no samples in this axis",
@@ -143,12 +150,13 @@ const Report = (() => {
   /* ============================ latência ============================ */
   function latency(ns) {
     if (ns === null || ns === undefined || !isFinite(ns)) return NO;
-    if (ns < MS_DIV) { const v = ns / US_DIV; return num(v, v < 100 ? 2 : 1) + " \u00b5s"; }
+    /* modo h: a latência de soltura pode ser negativa */
+    if (Math.abs(ns) < MS_DIV) { const v = ns / US_DIV; return num(v, Math.abs(v) < 100 ? 2 : 1) + " \u00b5s"; }
     return num(ns / MS_DIV, 2) + " ms";
   }
 
   function unitOf(refNs) {
-    return (refNs !== null && refNs !== undefined && isFinite(refNs) && refNs < MS_DIV)
+    return (refNs !== null && refNs !== undefined && isFinite(refNs) && Math.abs(refNs) < MS_DIV)
       ? { suffix: "us", div: US_DIV, label: "\u00b5s" }
       : { suffix: "ms", div: MS_DIV, label: "ms" };
   }
@@ -233,20 +241,26 @@ const Report = (() => {
         f: label("cfg.t0pull.f"), up: label("cfg.t0pull.up"), down: label("cfg.t0pull.down")
       }, c.t0pull)],
       [label("cfg.edge.label"), pick({ r: label("cfg.edge.r"), f: label("cfg.edge.f") }, c.edge)],
-      [label("cfg.mode.label"), pick({ c: label("cfg.mode.c"), m: label("cfg.mode.m") }, c.mode)],
+      [label("cfg.mode.label"), pick({ c: label("cfg.mode.c"), m: label("cfg.mode.m"), h: label("cfg.mode.h") }, c.mode)],
       [label("cfg.holdoff.label"), (c.holdoff_ms === undefined ? NO : c.holdoff_ms)],
       [label("cfg.timeout.label"), (c.timeout_us === undefined ? NO : c.timeout_us)],
       [label("cfg.rest.label"), (c.rest_ms === undefined || c.rest_ms === null ? NO : c.rest_ms)],
-      [label("cfg.quiet.label"), (c.quiet_ms === undefined || c.quiet_ms === null ? NO : c.quiet_ms)]
+      [label("cfg.quiet.label"), (c.quiet_ms === undefined || c.quiet_ms === null ? NO : c.quiet_ms)],
+      ...(c.mode === "h" ? [[label("cfg.holdmax.label"), (c.hold_timeout_ms == null ? NO : c.hold_timeout_ms)]] : [])
     ];
   }
 
   function analyze(ctx) {
     const dev = ctx.dev || {}, cnt = ctx.counters || {}, c = ctx.config || {};
-    const axes = [
-      { key: "click", label: label("rep.axis.click"), data: (ctx.data && ctx.data.click) || [] },
-      { key: "motion", label: label("rep.axis.motion"), data: (ctx.data && ctx.data.motion) || [] }
-    ];
+    /* Modo h (F4): as 4 métricas viram os eixos; senão, clique e movimento. */
+    const holdRows = (ctx.data && ctx.data.hold) || [];
+    const hold = holdRows.length > 0 || c.mode === "h";
+    const HOLD = [["hold_t1", "holdT1", label("metric.hold_t1")], ["hold_t0", "holdT0", label("metric.hold_t0")],
+                  ["press", "press", label("metric.press")], ["release", "release", label("metric.release")]];
+    const axes = hold
+      ? HOLD.map(([key, f, name]) => ({ key, label: name, data: holdRows.map((r) => ({ seq: r.seq, lat: r[f] })) }))
+      : [{ key: "click", label: label("rep.axis.click"), data: (ctx.data && ctx.data.click) || [] },
+         { key: "motion", label: label("rep.axis.motion"), data: (ctx.data && ctx.data.motion) || [] }];
     const filter = filterOn(ctx.filter) ? { min: ctx.filter.min ?? null, max: ctx.filter.max ?? null } : null;
     for (const x of axes) {
       /* x.all = todas (leituras do JSON); x.data = as da estatística */
@@ -259,11 +273,12 @@ const Report = (() => {
       x.tailed = x.stats ? x.stats.max > x.stats.p99 : false;
       x.worst = x.data.slice().sort((p, q) => q.lat - p.lat).slice(0, WORST);
       x.peakCount = x.bins.reduce((m, b) => (b.count > m ? b.count : m), 0);
-      x.cut = cnt["cut_" + x.key] || 0;      /* amostras além do limite, fora da estatística */
+      x.cut = cnt["cut_" + (hold ? "hold" : x.key)] || 0;      /* amostras além do limite, fora da estatística */
     }
     /* Avisos que mudam a leitura do resultado: saem em todos os formatos. */
-    const warnings = axes.filter((x) => x.cut).map((x) => x.label + ": " + label("rep.cut", { n: x.cut }));
-    if (filter) {
+    const warnings = (hold ? axes.slice(0, 1) : axes).filter((x) => x.cut)
+      .map((x) => (hold ? label("cfg.mode.h") : x.label) + ": " + label("rep.cut", { n: x.cut }));
+    if (filter && !hold) {
       const m = axes.find((x) => x.key === "motion");
       warnings.push(label("rep.filterOn", { n: m.data.length, all: m.all.length,
         min: filter.min === null ? 0 : filter.min, max: filter.max === null ? "\u221e" : filter.max }));
@@ -306,7 +321,8 @@ const Report = (() => {
       [label("rep.corrupt"), counters.corrupt]
     ];
     return {
-      axes, counters,
+      axes, counters, hold, holdRows,
+      title: hold ? label("rep.titleHold") : label("rep.title"),
       when: (ctx.now instanceof Date) ? ctx.now : new Date(),
       lang: (typeof I18N !== "undefined" && I18N.lang) ? I18N.lang : "en",
       firmware: dev.ver || label("rep.unknown"),
@@ -339,7 +355,7 @@ const Report = (() => {
   function txtBuild(a) {
     const L = [];
     const eq = "\u2550".repeat(RULE), dash = "\u2500";
-    L.push(eq, " " + label("rep.title"), eq);
+    L.push(eq, " " + a.title, eq);
     const head = [
       ...(a.session ? [[label("rep.session"), a.session]] : []),
       [label("rep.date"), stamp(a.when)],
@@ -387,7 +403,7 @@ const Report = (() => {
 
   /* ============================ .md ============================ */
   function mdBuild(a) {
-    const L = ["# " + label("rep.title"), ""];
+    const L = ["# " + a.title, ""];
     for (const [k, v] of [
       ...(a.session ? [[label("rep.session"), a.session]] : []),
       [label("rep.date"), stamp(a.when)],
@@ -433,7 +449,7 @@ const Report = (() => {
     const L = [];
     const quote = (v) => '"' + String(v).replace(/"/g, '""') + '"';
     const note = (k, v) => ("# " + k + (v === "" ? "" : ": " + v)).replace(/"/g, "'");
-    L.push(note(label("rep.title"), ""));
+    L.push(note(a.title, ""));
     if (a.session) L.push(note(label("rep.session"), a.session));
     L.push(note(label("rep.date"), stamp(a.when)));
     L.push(note(label("rep.firmware"), a.firmware));
@@ -483,7 +499,8 @@ const Report = (() => {
         t0pull: c.t0pull || null, edge: c.edge || null, mode: c.mode || null,
         holdoff_ms: c.holdoff_ms ?? null, holdoff_us: c.holdoff_us ?? null,
         timeout_us: c.timeout_us ?? null,
-        rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null
+        rest_us: c.rest_us ?? null, quiet_us: c.quiet_us ?? null,
+        hold_timeout_us: c.hold_timeout_us ?? null
       },
       counters: { total: k.total, timeouts: k.timeouts, drops: k.drops, order: k.order, stray: k.stray,
                   bounce: k.bounce, lost: k.lost, corrupt: k.corrupt,
@@ -495,9 +512,9 @@ const Report = (() => {
       warnings: a.warnings,
       axes: {}
     };
-    for (const x of a.axes) {
+    const axisJson = (x) => {
       const s = x.stats;
-      obj.axes[x.key] = {
+      return {
         label: x.label,
         samples: s ? s.n : 0,
         samples_all: x.all.length,
@@ -515,6 +532,21 @@ const Report = (() => {
           ? { seq: r.seq, latency_ns: r.lat }
           : { seq: r.seq, latency_ns: r.lat, dx: r.dx, dy: r.dy, buttons: r.btn }))
       };
+    };
+    if (a.hold) {
+      /* F4: axes.hold com as 4 métricas e uma leitura por pressionamento */
+      const metrics = {};
+      for (const x of a.axes) { const j = axisJson(x); delete j.readings; delete j.samples_all; delete j.cut; metrics[x.key] = j; }
+      obj.axes.hold = {
+        label: label("cfg.mode.h"),
+        samples: a.holdRows.length,
+        cut: a.axes[0].cut,
+        metrics,
+        readings: a.holdRows.map((r) => ({ seq: r.seq, hold_t1_ns: r.holdT1, hold_t0_ns: r.holdT0,
+                                           press_ns: r.press, release_ns: r.release, flags: r.flags || 0 }))
+      };
+    } else {
+      for (const x of a.axes) obj.axes[x.key] = axisJson(x);
     }
     return JSON.stringify(obj, null, 2) + "\n";
   }

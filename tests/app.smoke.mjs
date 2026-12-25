@@ -310,7 +310,7 @@ for (let i = 0; i < 3; i++) get("pump")(frame(0, 0, i + 1, 500000));
 VALUES["cfg-holdoff"] = "150";
 let p = click("btn-start");
 await tick();
-ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000 5000 5000", sent);
+ok("START envia CONF primeiro", sent[0] === "CONF up f c 150000 100000 5000 5000 2000000", sent);
 ok("START espera o ACK do CONF", sent.length === 1, sent);
 feed("#ACK CONF up f c 150000 100000 5000 5000");
 await tick();
@@ -366,7 +366,7 @@ sent.length = 0;
 VALUES["cfg-rest"] = "0"; VALUES["cfg-quiet"] = "2.5";
 p = click("btn-apply");
 await tick();
-ok("CONF leva repouso e silencio em µs", sent[0] === "CONF up f c 200000 100000 0 2500", sent);
+ok("CONF leva repouso e silencio em µs", sent[0] === "CONF up f c 200000 100000 0 2500 2000000", sent);
 feed("#ACK CONF up f c 200000 100000 0 2500");
 await p;
 const qcfg = get("deviceCfg");
@@ -378,7 +378,7 @@ ok("relatorio mostra repouso e silencio", qrep.txt.includes(get("I18N.t")("cfg.q
 ok("JSON leva repouso e silencio", JSON.parse(qrep.json).config.rest_us === 0 &&
    JSON.parse(qrep.json).config.quiet_us === 2500, JSON.parse(qrep.json).config);
 VALUES["cfg-rest"] = "5000"; VALUES["cfg-quiet"] = "-3";
-ok("repouso e silencio limitados a 0..1000 ms", get("confLine()").endsWith(" 1000000 0"), get("confLine()"));
+ok("repouso e silencio limitados a 0..1000 ms", get("confLine()").endsWith(" 1000000 0 2000000"), get("confLine()"));
 VALUES["cfg-rest"] = "5"; VALUES["cfg-quiet"] = "5";
 ok("campos de repouso e silencio na tela", /id="cfg-rest"[^>]*max="1000"/.test(src("index.html")) &&
    /id="cfg-quiet"[^>]*max="1000"/.test(src("index.html")));
@@ -388,7 +388,7 @@ sent.length = 0;
 VALUES["cfg-timeout"] = "50000000";
 p = click("btn-apply");
 await tick();
-ok("timeout acima de 4 s vai como 4 s", sent[0] === "CONF up f c 200000 4000000 5000 5000", sent);
+ok("timeout acima de 4 s vai como 4 s", sent[0] === "CONF up f c 200000 4000000 5000 5000 2000000", sent);
 feed("#ACK CONF up f c 200000 4000000");
 await p;
 ok("readConfig limita o timeout", get("readConfig()").timeout_us === 4000000, get("readConfig()"));
@@ -511,7 +511,7 @@ ok("RESET sem resposta aparece no log", logs()[0].cls === "e" && logs()[0].text.
 
 /* ---------- FW_DEFAULT do app = CFG_DEFAULT do firmware ---------- */
 const fw = src("firmware-rp2350/main.c");
-const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(src("firmware-rp2350/measure.h"));
+const m = /#define CFG_DEFAULT_INIT\s*\{\s*(\w+),\s*(\w+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\s*\}/.exec(src("firmware-rp2350/measure.h"));
 const fwDef = get("FW_DEFAULT");
 ok("CFG_DEFAULT encontrado no firmware", Boolean(m));
 if (m) {
@@ -521,7 +521,8 @@ if (m) {
   ok("FW_DEFAULT igual ao CFG_DEFAULT",
      fwDef.t0pull === pull && fwDef.edge === edge && fwDef.mode === mode &&
      fwDef.holdoff_us === Number(m[4]) && fwDef.timeout_us === Number(m[5]) &&
-     fwDef.rest_us === Number(m[6]) && fwDef.quiet_us === Number(m[7]), [m.slice(1), fwDef]);
+     fwDef.rest_us === Number(m[6]) && fwDef.quiet_us === Number(m[7]) &&
+     fwDef.hold_timeout_us === Number(m[8]), [m.slice(1), fwDef]);
 }
 ok("firmware inicia com CFG_DEFAULT", /static const cfg_t CFG_DEFAULT\s*=\s*CFG_DEFAULT_INIT;/.test(fw) &&
    /static cfg_t cfg\s*=\s*CFG_DEFAULT_INIT;/.test(fw));

@@ -1,5 +1,5 @@
 /*
- * medidor-rp2350 v2.3.0
+ * medidor-rp2350 v2.4.0
  * Firmware do medidor de latencia — fala com a pagina WebSerial (parser.js / serial.js).
  *
  * Pinos (troque nos #defines):
@@ -20,6 +20,8 @@
  *           e as interrupcoes do USB ficam nesse core.
  *   Core 1: le os FIFOs, pareia T0->T1, detecta TIMEOUT / ORDER / DROPPED (measure.c),
  *           sem interrupcao do USB no caminho.
+ *         No modo h (duracao, hold.h) sao 4 SMs: T0 aperto, T1 sobe, T1 desce
+ *         (SM2, no GP3) e T0 solta (SM3), todas na mesma base de tempo.
  *   PIO1: 1 SM, gerador do autoteste (selftest.pio), parado fora do SELFTEST.
  *
  * Protocolo v2: toda mensagem para o host vai num pacote COBS + CRC16 terminado
@@ -48,13 +50,14 @@
 #include "proto.h"
 #include "selftest.h"
 #include "detail.h"
+#include "hold.h"
 
 /* O mesmo codigo roda no Pico 2 (RP2350, 150 MHz) e no Pico (RP2040,
    125 MHz); o #VER diz qual e. O app le o clock no #STAT (hz=). */
 #if PICO_RP2040
-#define FW_VERSION      "medidor-rp2040 v2.3.0"
+#define FW_VERSION      "medidor-rp2040 v2.4.0"
 #else
-#define FW_VERSION      "medidor-rp2350 v2.3.0"
+#define FW_VERSION      "medidor-rp2350 v2.4.0"
 #endif
 
 #define PIN_T0          2
@@ -66,7 +69,8 @@
 #define RING_N          512    /* frames; potencia de 2 */
 #define SLOT_LEN        40     /* maior payload do anel (frame de duracao) */
 
-enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2 };
+enum { SM_T0 = 0, SM_CLK = 1, SM_MOT = 2, SM_T0R = 3 };
+#define SM_T1F SM_MOT                  /* modo h: a SM do movimento vira "T1 desce" no GP3 */
 
 static const cfg_t CFG_DEFAULT = CFG_DEFAULT_INIT;
 
@@ -160,6 +164,15 @@ static void det_drain(uint32_t now) {
     }
 }
 
+/* ---------------- duracao do pressionamento (F4, core 1) ---------------- */
+static hold_t H;
+
+static void hold_emit(const hold_ev_t *e) {
+    uint8_t f[HOLD_FRAME_LEN];
+    hold_frame(f, sess_cur, e);
+    ring_put(PROTO_KIND_HOLD, f, HOLD_FRAME_LEN);
+}
+
 static void emit(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat) {
     frame_put(type, cfg.mode, seq, t0, t1, lat);
     if (type == FT_SAMPLE) det_sample(&DT, seq, det_cur_edge, time_us_32());
@@ -171,6 +184,7 @@ static const uint sm_pin[3] = { PIN_T0, PIN_T1_CLICK, PIN_T1_MOTION };
 static void update_timing(void) {
     hz_sys = clock_get_hz(clk_sys);
     pair_config(&P, &cfg, hz_sys);
+    hold_config(&H, &cfg, hz_sys);
 }
 
 /* Durante o autoteste o caminho normal usa a configuracao e o pareamento dele. */
@@ -194,7 +208,8 @@ static void sm_setup(uint sm, uint pin, bool rising) {
 
 static void hw_restart(bool enable) {
     const cfg_t *c = cur_cfg();
-    pio_set_sm_mask_enabled(pio, 0x7, false);
+    bool hold = c->mode == HOLD_MODE;
+    pio_set_sm_mask_enabled(pio, 0xF, false);
 
     for (int i = 0; i < 3; i++) {
         pio_gpio_init(pio, sm_pin[i]);
@@ -215,16 +230,23 @@ static void hw_restart(bool enable) {
 
     sm_setup(SM_T0,  PIN_T0,        c->t0_rising);
     sm_setup(SM_CLK, PIN_T1_CLICK,  T1_RISING);
-    sm_setup(SM_MOT, PIN_T1_MOTION, T1_RISING);
-    pio->fdebug = 0x7u << PIO_FDEBUG_RXSTALL_LSB;          /* W1C; pio_sm_init nao limpa */
+    if (hold) {
+        sm_setup(SM_T1F, PIN_T1_CLICK, !T1_RISING);          /* duas SMs no mesmo pino: cada uma ve uma borda */
+        sm_setup(SM_T0R, PIN_T0,       !c->t0_rising);
+    } else {
+        sm_setup(SM_MOT, PIN_T1_MOTION, T1_RISING);
+    }
+    pio->fdebug = 0xFu << PIO_FDEBUG_RXSTALL_LSB;          /* W1C; pio_sm_init nao limpa */
 
     pair_restart(cur_pair());
-    if (enable) pio_enable_sm_mask_in_sync(pio, 0x7);    /* mesma base de tempo nas 3 SMs */
+    hold_restart(&H);
+    if (enable) pio_enable_sm_mask_in_sync(pio, hold ? 0xF : 0x7);   /* mesma base de tempo em todas */
 }
 
 /* ---------------- core 1 ---------------- */
 static void clear_stats(void) {
     pair_clear_stats(&P);
+    hold_clear_stats(&H);
     det_clear_stats(&DT);
     st_fifo_full = st_ring_ovf = 0;
     st_stall_t0 = st_stall_t1 = 0;
@@ -289,7 +311,7 @@ static void st_begin(uint32_t n, uint32_t delay_us) {
 }
 
 static void st_finish(bool aborted) {
-    pio_set_sm_mask_enabled(pio, 0x7, false);
+    pio_set_sm_mask_enabled(pio, 0xF, false);
     gen_off();
     st_report(&ST.acc, PS.stray, aborted, hz_sys, st_msg, sizeof st_msg);
     ST.on = false;
@@ -323,7 +345,7 @@ static void handle_cmd(const cmd_t *c) {
         det_reset(&DT, det_axis(&cfg));
         break;
     case CMD_STOP:
-        g_running = false; pio_set_sm_mask_enabled(pio, 0x7, false); pair_stop(&P);
+        g_running = false; pio_set_sm_mask_enabled(pio, 0xF, false); pair_stop(&P); hold_stop(&H);
         break;
     case CMD_START:
         clear_stats();
@@ -354,6 +376,23 @@ static void measure_loop(void) {
         if (!g_running && !ST.on) { tight_loop_contents(); continue; }
 
         const cfg_t *cc = cur_cfg();
+        if (cc->mode == HOLD_MODE) {
+            /* modo h: as 4 filas vao para o hold.c, que as poe em ordem */
+            if (pio_sm_is_rx_fifo_full(pio, SM_T0)) st_fifo_full++;
+            uint32_t mt0 = (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_T0)) | (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_T0R));
+            uint32_t mt1 = (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_CLK)) | (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_T1F));
+            uint32_t fdh = pio->fdebug & (mt0 | mt1);
+            if (fdh) {
+                if (fdh & mt0) st_stall_t0++;
+                if (fdh & mt1) st_stall_t1++;
+                pio->fdebug = fdh;                               /* W1C */
+            }
+            static const uint8_t ev_of[4] = { HEV_T0_PRESS, HEV_T1_RISE, HEV_T1_FALL, HEV_T0_RELEASE };
+            for (uint sm = 0; sm < 4; sm++)
+                while (!pio_sm_is_rx_fifo_empty(pio, sm)) hold_edge(&H, ev_of[sm], ~pio_sm_get(pio, sm), time_us_32());
+            hold_poll(&H, time_us_32());
+            continue;
+        }
         pair_t *pp = cur_pair();
         uint t1sm = cc->mode ? SM_MOT : SM_CLK;
         uint off  = cc->mode ? SM_CLK : SM_MOT;
@@ -400,11 +439,15 @@ static void reply(const char *fmt, ...) {
 static void send_stat(void) {
     unsigned sess = sess_cur;                  /* antes dos contadores (ver handle_cmds) */
     __dmb();
+    /* modo h: contadores do hold.c; fila cheia do hold conta como fifo_full */
+    bool h = cfg.mode == HOLD_MODE;
     reply("#STAT run=%u mode=%c ok=%lu timeouts=%lu drops=%lu order=%lu stray=%lu bounce=%lu fifo_full=%lu ring_ovf=%lu"
           " stall_t0=%lu stall_t1=%lu sess=%u hz=%lu",
-          g_running, cfg.mode ? 'm' : 'c',
-          (unsigned long)P.ok, (unsigned long)P.to, (unsigned long)P.drop, (unsigned long)P.order,
-          (unsigned long)P.stray, (unsigned long)P.bounce, (unsigned long)st_fifo_full, (unsigned long)st_ring_ovf,
+          g_running, "cmh"[cfg.mode < 3 ? cfg.mode : 0],
+          (unsigned long)(h ? H.ok : P.ok), (unsigned long)(h ? H.to : P.to), (unsigned long)(h ? H.drop : P.drop),
+          (unsigned long)(h ? H.order : P.order), (unsigned long)(h ? H.stray : P.stray),
+          (unsigned long)(h ? H.bounce : P.bounce), (unsigned long)(st_fifo_full + (h ? H.qovf : 0)),
+          (unsigned long)st_ring_ovf,
           (unsigned long)st_stall_t0, (unsigned long)st_stall_t1, sess, (unsigned long)hz_sys);
     /* Detalhes do report (F3), numa linha propria: o #STAT ja chega perto dos 240. */
     reply("#DET on=%u ok=%lu lost=%lu bad=%lu gap=%lu sess=%u",
@@ -497,6 +540,7 @@ static void usb_loop(void) {
 int main(void) {
     stdio_init_all();                                        /* USB CDC: precisa ser no core 0 */
     P.emit = emit;
+    H.emit = hold_emit;
     det_init(&DT, det_emit);
     /* UART1 RX no GP5, so recepcao. Pull-up: sem o fio, a linha fica em
        repouso (alto) e nao vira lixo. */

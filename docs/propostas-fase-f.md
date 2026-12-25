@@ -1,4 +1,4 @@
-# Propostas — fase F (nada implementado)
+# Propostas — fase F (F1, F3 e F4 implementados; F2 não)
 
 Quatro recursos novos, cada um com o mínimo para decidir se vale fazer: o que
 resolve, como funcionaria, o que muda no protocolo e o que pode dar errado.
@@ -134,6 +134,15 @@ e junto do GND.
 ---
 
 ## F4. Duração de tecla (teclado)
+
+> **Implementado** (medidor v2.4.0, app com `axes.hold` no `report@3`; o CH32
+> não muda). Diferenças desta proposta: não há seletor de dispositivo (o modo
+> `h` e o preset "Tecla / botão" bastam, e servem também para botão de mouse);
+> `hold_timeout_us` vai de 10 ms a 4 s, default 2 s, porque `hold_t1_ns` é
+> u32; o anel do core 1 passou a ter slots de 40 bytes com o tipo e o tamanho.
+> A pendência do CH32 se resolveu na leitura do código: PA0 é nível nos dois
+> caminhos (mouse e teclado). Detalhes em `docs/protocol.md` e
+> `docs/TODO-teclado.md`. Falta validar na bancada (item 11).
 
 O plano está em [`docs/TODO-teclado.md`](TODO-teclado.md), atualizado para o
 protocolo v2 na revisão (E6). Resumo:

@@ -55,6 +55,7 @@ void selftest_cfg(uint32_t delay_us, cfg_t *c) {
     c->timeout_us = delay_us + 1000u;
     c->rest_us    = 1000u;
     c->quiet_us   = 1000u;
+    c->hold_timeout_us = CFG_HOLD_TIMEOUT_DEFAULT_US;
 }
 
 void st_acc_init(st_acc_t *a, uint32_t n, uint32_t cycles) {

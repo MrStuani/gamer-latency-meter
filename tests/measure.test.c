@@ -52,14 +52,14 @@ static void test_conf(void) {
           c.t0pull == PULL_UP && !c.t0_rising && c.mode == 1 &&
           c.holdoff_us == 200000 && c.timeout_us == 100000, "pull=%u", c.t0pull);
     conf_echo(echo, sizeof echo, &c);
-    CHECK("eco do CONF", !strcmp(echo, "up f m 200000 100000 5000 5000"), "\"%s\"", echo);
+    CHECK("eco do CONF", !strcmp(echo, "up f m 200000 100000 5000 5000 2000000"), "\"%s\"", echo);
     CHECK("CONF de 5 campos usa repouso e silencio padrao", c.rest_us == 5000 && c.quiet_us == 5000,
           "rest=%u quiet=%u", c.rest_us, c.quiet_us);
 
     CHECK("CONF de 7 campos", conf_parse("f r c 200000 100000 0 2000", &c) == CONF_OK &&
           c.rest_us == 0 && c.quiet_us == 2000, "rest=%u quiet=%u", c.rest_us, c.quiet_us);
     conf_echo(echo, sizeof echo, &c);
-    CHECK("eco do CONF de 7 campos", !strcmp(echo, "f r c 200000 100000 0 2000"), "\"%s\"", echo);
+    CHECK("eco do CONF de 7 campos", !strcmp(echo, "f r c 200000 100000 0 2000 2000000"), "\"%s\"", echo);
     CHECK("CONF de 6 campos", conf_parse("f r c 200000 100000 0", &c) == CONF_ERR_SYNTAX, "-");
     CHECK("CONF repouso max", conf_parse("f r c 0 100000 1000001 0", &c) == CONF_ERR_RANGE, "-");
     CHECK("CONF silencio max", conf_parse("f r c 0 100000 0 1000001", &c) == CONF_ERR_RANGE, "-");
@@ -77,7 +77,7 @@ static void test_conf(void) {
 
     cfg_t d = CFG_DEFAULT_INIT;
     conf_echo(echo, sizeof echo, &d);
-    CHECK("eco do default", !strcmp(echo, "f r c 200000 100000 5000 5000"), "\"%s\"", echo);
+    CHECK("eco do default", !strcmp(echo, "f r c 200000 100000 5000 5000 2000000"), "\"%s\"", echo);
 }
 
 static void test_pairing(void) {

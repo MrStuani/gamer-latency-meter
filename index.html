@@ -216,6 +216,7 @@
             <option value="fita" data-i18n="cfg.preset.fita">Conductive tape</option>
             <option value="optical" data-i18n="cfg.preset.optical">Optical switch</option>
             <option value="gx" data-i18n="cfg.preset.gx">GX click</option>
+            <option value="key" data-i18n="cfg.preset.key">Key / button hold</option>
           </select>
         </label>
         <label><span data-i18n="cfg.t0pull.label">T0 pull / physical</span>
@@ -235,7 +236,19 @@
           <select id="cfg-mode">
             <option value="c" selected data-i18n="cfg.mode.c">Click (T1_CLICK)</option>
             <option value="m" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
+            <option value="h" data-i18n="cfg.mode.h">Hold duration (T0 + T1_CLICK, both edges)</option>
           </select>
+        </label>
+        <label id="cfg-metric-wrap" class="hidden"><span data-i18n="cfg.metric.label">Metric shown</span>
+          <select id="cfg-metric">
+            <option value="hold_t1" selected data-i18n="metric.hold_t1">Reported hold (T1)</option>
+            <option value="hold_t0" data-i18n="metric.hold_t0">Physical hold (T0)</option>
+            <option value="press" data-i18n="metric.press">Press latency</option>
+            <option value="release" data-i18n="metric.release">Release latency</option>
+          </select>
+        </label>
+        <label id="cfg-holdmax-wrap" class="hidden"><span data-i18n="cfg.holdmax.label">Longest hold (ms)</span>
+          <input id="cfg-holdmax" type="number" min="10" max="4000" step="100" value="2000" />
         </label>
         <label><span data-i18n="cfg.holdoff.label">Holdoff (ms)</span>
           <input id="cfg-holdoff" type="number" min="0" max="1000" step="10" value="200" />
@@ -264,6 +277,7 @@
       <div id="cfg-note" class="note" data-i18n="cfg.noteDefault">Free combinations: any T0 pull × edge × axis.
         A warning will appear here when the combination is unusual.</div>
       <div id="cfg-preset-note" class="note hidden"></div>
+      <div id="hold-note" class="note hidden" data-i18n="hold.note">Hold mode: one sample per press and release. The holdoff debounces T0 on both edges (5–10 ms for a key). T1 is the CH32 click output: high while a mouse button or any key is held, so the hold is "any key", and in a chord it lasts until the last key is released.</div>
     </section>
 
     <!-- ===================== estatísticas ===================== -->
@@ -284,6 +298,7 @@
         <div class="stat"><span class="k" data-i18n="stat.devLoss">bounce / meter losses</span><span class="v" id="st-devloss">0 / 0</span></div>
         <div class="stat"><span class="k" data-i18n="stat.detail">report detail ok / lost</span><span class="v" id="st-detail">—</span></div>
       </div>
+      <div id="flt-wrap">
       <div class="grid">
         <label><span data-i18n="flt.min">Motion filter: min |d| (counts)</span>
           <input id="flt-min" type="number" min="0" max="32767" step="1" value="" />
@@ -293,6 +308,7 @@
         </label>
       </div>
       <p class="note" data-i18n="flt.hint">Needs the CH32 detail wire (PB10 → GP5). Only motion samples with report detail and max(|dx|, |dy|) in the range enter the statistics, the charts and the reports. Empty = no limit.</p>
+      </div>
       <p id="data-warn" class="warn hidden" role="alert"></p>
     </section>
 
@@ -338,6 +354,10 @@
           <select id="cmp-axis">
             <option value="click" selected data-i18n="cfg.mode.c">Click (T1_CLICK)</option>
             <option value="motion" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
+            <option value="hold_t1" data-i18n="metric.hold_t1">Reported hold (T1)</option>
+            <option value="hold_t0" data-i18n="metric.hold_t0">Physical hold (T0)</option>
+            <option value="press" data-i18n="metric.press">Press latency</option>
+            <option value="release" data-i18n="metric.release">Release latency</option>
           </select>
         </label>
         <label><span data-i18n="cmp.floor">Floor (µs, from an A vs A comparison)</span>

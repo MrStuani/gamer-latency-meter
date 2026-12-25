@@ -19,18 +19,20 @@ enum { FT_SAMPLE = 0, FT_TIMEOUT = 1, FT_ORDER = 2, FT_DROPPED = 3 };
 typedef struct {
     uint8_t  t0pull;
     bool     t0_rising;
-    uint8_t  mode;             /* 0 = click, 1 = motion */
+    uint8_t  mode;             /* 0 = click, 1 = motion, 2 = duracao (hold.h) */
     uint32_t holdoff_us;
     uint32_t timeout_us;
     uint32_t rest_us;          /* T0 em repouso por rest_us antes de rearmar (0 = desliga) */
     uint32_t quiet_us;         /* nenhum T1 do eixo por quiet_us antes do T0 (0 = desliga) */
+    uint32_t hold_timeout_us;  /* modo h: pressionamento inteiro dentro disto */
 } cfg_t;
 
 /* holdoff de 200 ms: o mesmo dos presets do app. O app espelha esta linha em
    FW_DEFAULT (app.js) e o teste tests/app.smoke.mjs confere os dois. */
 #define CFG_REST_DEFAULT_US   5000u
 #define CFG_QUIET_DEFAULT_US  5000u
-#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000, 5000, 5000 }
+#define CFG_HOLD_TIMEOUT_DEFAULT_US 2000000u
+#define CFG_DEFAULT_INIT { PULL_FLOAT, true, 0, 200000, 100000, 5000, 5000, 2000000 }
 
 /* Depois disto uma borda deixa de valer para holdoff e silencio. Maior que os
    dois maximos do CONF (1 s) e bem menor que a volta do contador do PIO. */
@@ -40,14 +42,16 @@ typedef struct {
 #define CONF_TIMEOUT_MAX_US  4000000u     /* lat_ns e u32: satura em 4,29 s */
 #define CONF_REST_MAX_US     1000000u
 #define CONF_QUIET_MAX_US    1000000u
+#define CONF_HOLD_MIN_US     10000u
+#define CONF_HOLD_MAX_US     4000000u     /* hold_t1_ns e u32: satura em 4,29 s */
 
 enum { CONF_OK = 0, CONF_ERR_SYNTAX, CONF_ERR_PULL, CONF_ERR_RANGE };
 
 /* args = o que vem depois de "CONF ":
-     <pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
-   Sem os dois ultimos, rest/quiet ficam no padrao. Devolve CONF_OK e preenche *out. */
+     <pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us> [<hold_timeout_us>]]
+   mode = c | m | h. Sem os opcionais, ficam no padrao. Devolve CONF_OK e preenche *out. */
 int  conf_parse(const char *args, cfg_t *out);
-/* Eco do #ACK CONF, sempre com os 7 campos: "f r c 200000 100000 5000 5000". */
+/* Eco do #ACK CONF, sempre com os 8 campos: "f r c 200000 100000 5000 5000 2000000". */
 void conf_echo(char *buf, size_t n, const cfg_t *c);
 
 typedef void (*frame_fn)(uint8_t type, uint32_t seq, uint32_t t0, uint32_t t1, uint32_t lat_ns);

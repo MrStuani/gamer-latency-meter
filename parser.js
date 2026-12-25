@@ -3,12 +3,14 @@
 
    Cada mensagem chega como COBS(ver | kind | len | payload | crc16) 0x00:
    kind 1 = frame de medição (20 bytes), kind 2 = linha de texto "#...",
+   kind 3 = frame de duração do pressionamento (40 bytes, modo h, F4),
    kind 4 = detalhes do report de uma amostra (16 bytes, F3).
    Um byte perdido invalida só o pacote em que caiu; o próximo 0x00 realinha. */
 
 "use strict";
 
-const PROTO_VERSION = 2, KIND_FRAME = 1, KIND_TEXT = 2, KIND_DETAIL = 4, FRAME_LEN = 20, DETAIL_LEN = 16;
+const PROTO_VERSION = 2, KIND_FRAME = 1, KIND_TEXT = 2, KIND_HOLD = 3, KIND_DETAIL = 4;
+const FRAME_LEN = 20, HOLD_LEN = 40, DETAIL_LEN = 16;
 const RX_MAX = 128 * 1024;  // sem 0x00 por tanto tempo: não é o protocolo v2
 
 let rxBuf = new Uint8Array(0);
@@ -47,6 +49,24 @@ function handleFrame(f) {
     case 1: stCounters.timeouts++; log.t(I18N.t("log.timeout", { seq, us: timeoutUs() })); break;
     case 2: log.e(I18N.t("log.order", { seq: seq })); break;
     case 3: stCounters.drops++;  log.t(I18N.t("log.dropped", { seq })); break;
+  }
+}
+
+/* F4: um pressionamento (modo h). Mesmo seq, sessão e tipos do frame de 20. */
+function handleHold(f) {
+  if (!frameWanted(f)) return;
+  if (lastSeq !== null && f.seq > lastSeq + 1) stCounters.lost += f.seq - lastSeq - 1;
+  lastSeq = f.seq;
+  switch (f.type) {
+    case 0:
+      if (DATA.hold.length < MAX_SAMPLES) DATA.hold.push(f.row);
+      else stCounters.cut_hold++;
+      stCounters.total++;
+      if (runTarget && targetAxis() === "hold" && DATA.hold.length >= runTarget) targetReached();
+      break;
+    case 1: stCounters.timeouts++; log.t(I18N.t("log.holdTimeout", { seq: f.seq })); break;
+    case 2: log.e(I18N.t("log.order", { seq: f.seq })); break;
+    case 3: stCounters.drops++; log.t(I18N.t("log.dropped", { seq: f.seq })); break;
   }
 }
 
@@ -166,6 +186,14 @@ function handlePacket(enc) {
   }
   const body = p.subarray(4, 4 + len);
   if (p[1] === KIND_TEXT) { handleText(decodeText(body)); return; }
+  if (p[1] === KIND_HOLD && len === HOLD_LEN) {
+    const dv = new DataView(body.buffer, body.byteOffset, HOLD_LEN);
+    const u = (o) => dv.getUint32(o, true);
+    handleHold({ type: body[0], sess: body[3], seq: u(4),
+                 row: { seq: u(4), t0p: u(8), t0r: u(12), t1r: u(16), t1f: u(20), holdT1: u(24), holdT0: u(28),
+                        press: u(32), release: dv.getInt32(36, true), flags: body[2] } });
+    return;
+  }
   if (p[1] === KIND_DETAIL && len === DETAIL_LEN) {
     const dv = new DataView(body.buffer, body.byteOffset, DETAIL_LEN);
     handleDetail({ sess: body[0], flags: body[1], btn: body[2], seq: dv.getUint32(4, true),

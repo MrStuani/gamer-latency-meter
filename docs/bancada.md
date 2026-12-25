@@ -238,6 +238,28 @@ PB10 at 3000000 bps`.
 
 ---
 
+## 11. Duração do pressionamento (F4)
+
+**Como.** Medidor v2.4.0, CH32 sem mudança. Fiação do clique (T0 no contato
+da tecla ou do botão, GP3 no PA0). No app, preset "Tecla / botão" (modo h,
+pull-up, borda de descida, holdoff 10 ms).
+1. 100 toques curtos e 100 longos (~1 s). Cada um deve dar uma amostra.
+2. Osciloscópio em T0 e PA0 num toque: `hold_t0` e `hold_t1` do app batem com
+   as larguras na tela.
+3. Segure uma tecla do teclado até a repetição automática: continua uma
+   amostra só.
+4. Acorde (duas teclas, solte uma e depois a outra): o `hold_t1` vai até a
+   última soltar.
+5. Segure mais que o "Pressionamento mais longo": TIMEOUT, e a próxima mede.
+6. Modo c e modo m depois disso: as medianas de antes não mudam.
+
+| Teste | Toques | Amostras | TIMEOUT | bounce | Mediana hold_t1 / hold_t0 / press / release |
+|---|---|---|---|---|---|
+| curtos | | | | | |
+| longos | | | | | |
+
+---
+
 ## Outros pontos da revisão para olhar na bancada
 
 - **Comando `BTN` (C5).** Na CDC do CH32, `BTN 2` faz só o botão direito

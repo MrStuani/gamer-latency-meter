@@ -1,5 +1,5 @@
 /* Medidor de Latência — fase F pelo app (node tests/fase_f.test.mjs):
-   F1 autoteste, F3 detalhes do report. */
+   F1 autoteste, F3 detalhes do report, F4 duração do pressionamento. */
 
 import { createApp, checker, packet, frames } from "./lib/app-sandbox.mjs";
 
@@ -188,6 +188,94 @@ async function motionApp() {
   evil.axes.motion.readings[0].dx = "1<script>";
   ok("F3 importa recusa dx inválido", C.get("importSessionsText")(JSON.stringify(evil)).ok === 0);
   A.dispose(); C.dispose();
+}
+
+/* ======================= F4: duração do pressionamento ======================= */
+/* Pacote kind 3 (40 bytes): [0]=tipo [1]=2 [2]=flags [3]=sessão [4..7]=seq
+   [8..23]=t0p,t0r,t1r,t1f [24]=hold_t1_ns [28]=hold_t0_ns [32]=press_ns [36]=release_ns (i32) */
+const holdPkt = (type, seq, ht1, ht0, press, rel, sess = 5) => {
+  const b = new Uint8Array(40), dv = new DataView(b.buffer);
+  b[0] = type; b[1] = 2; b[2] = rel < 0 ? 1 : 0; b[3] = sess;
+  dv.setUint32(4, seq, true);
+  dv.setUint32(8, 1000, true); dv.setUint32(12, 2000, true); dv.setUint32(16, 3000, true); dv.setUint32(20, 4000, true);
+  dv.setUint32(24, ht1, true); dv.setUint32(28, ht0, true); dv.setUint32(32, press, true); dv.setInt32(36, rel, true);
+  return packet(3, [...b]);
+};
+
+async function holdApp(n = 3) {
+  const A = createApp();
+  A.setValue("cfg-mode", "h");
+  A.setValue("cfg-holdmax", "1500");
+  A.setValue("cfg-metric", "hold_t1");
+  await A.startOk("#ACK START 5");
+  for (let k = 1; k <= n; k++) A.pump(holdPkt(0, k, k * 80e6, k * 80e6 + 1e6, 500e3, k === 2 ? -300e3 : 400e3));
+  return A;
+}
+
+{
+  const A = await holdApp();
+  ok("F4 CONF no modo h com o 8º campo", A.sent.some((x) => /^CONF \S+ [rf] h \d+ \d+ \d+ \d+ 1500000$/.test(x)), A.sent);
+  const h = A.get("DATA.hold");
+  ok("F4 frames de duração guardados", h.length === 3 && h[0].holdT1 === 80e6 && h[1].release === -300e3 &&
+     h[1].flags === 1 && h[2].press === 500e3 && h[0].holdT0 === 81e6, h[1]);
+  ok("F4 nada vai para clique/movimento", A.get("DATA.click.length + DATA.motion.length") === 0);
+  ok("F4 kind 3 não é corrompido", A.get("stCounters.corrupt") === 0);
+  const rel = A.get("viewSamples(DATA, 'release')");
+  ok("F4 métrica release (com negativo)", rel.length === 3 && rel[1].lat === -300e3, rel.map((r) => r.lat));
+  ok("F4 tela mostra a métrica escolhida", A.get("currentMode()") === "hold_t1" &&
+     A.get("statsCached(viewSamples(DATA, currentMode())).p50") === 160e6);
+  A.pump(holdPkt(1, 4, 0, 0, 0, 0));
+  A.pump(holdPkt(0, 7, 1e6, 1e6, 1e5, 1e5));
+  ok("F4 timeout e buraco no seq contados", A.get("stCounters.timeouts") === 1 && A.get("stCounters.lost") === 2,
+     [A.get("stCounters.timeouts"), A.get("stCounters.lost")]);
+  A.pump(holdPkt(0, 8, 1e6, 1e6, 1e5, 1e5, 4));
+  ok("F4 frame de outra sessão descartado", A.get("DATA.hold.length") === 4);
+
+  const r = A.report();
+  const T = A.get("I18N.t");
+  ok("F4 relatório com título próprio", r.txt.includes(T("rep.titleHold")) && r.md.includes(T("rep.titleHold")), r.txt.slice(0, 200));
+  ok("F4 CSV: um bloco por métrica", (r.csv.match(/"sample","seq"/g) || []).length === 4, (r.csv.match(/"sample","seq".*/g) || []));
+  ok("F4 latência negativa legível", r.txt.includes("-300,0 \u00b5s"), r.txt.split("\n").filter((l) => l.includes("-300")));
+  ok("F4 JSON axes.hold com as 4 métricas", r.j.axes.hold && ["hold_t1", "hold_t0", "press", "release"].every((k) => r.j.axes.hold.metrics[k]) &&
+     r.j.axes.hold.metrics.release.stats.min === -300e3 && !r.j.axes.click, Object.keys(r.j.axes));
+  ok("F4 JSON leituras com tudo", r.j.axes.hold.readings.length === 4 && r.j.axes.hold.readings[1].release_ns === -300e3 &&
+     r.j.axes.hold.readings[1].hold_t1_ns === 160e6 && r.j.axes.hold.readings[1].flags === 1, r.j.axes.hold.readings[1]);
+  ok("F4 JSON config com modo h e hold_timeout", r.j.config.mode === "h" && r.j.config.hold_timeout_us === 1500000, r.j.config);
+
+  /* exportar e importar */
+  const C = createApp();
+  const json = A.get("sessionJson")(A.get("currentSession.id"));
+  ok("F4 importa sessão de duração", C.get("importSessionsText")(json).ok === 1);
+  const s = C.get("sessions[0]");
+  ok("F4 importada com as leituras e a config", s.data.hold.length === 4 && s.data.hold[1].release === -300e3 &&
+     s.cfg.mode === "h" && s.cfg.hold_timeout_us === 1500000, [s.data.hold.length, s.cfg]);
+  const evil = JSON.parse(json);
+  evil.axes.hold.readings[0].release_ns = "x";
+  ok("F4 importa recusa leitura inválida", C.get("importSessionsText")(JSON.stringify(evil)).ok === 0);
+  A.dispose(); C.dispose();
+}
+
+/* parar sozinho conta os pressionamentos */
+{
+  const A = createApp();
+  A.setValue("cfg-mode", "h");
+  A.setValue("cfg-target", "2");
+  await A.startOk("#ACK START 1");
+  A.pump(holdPkt(0, 1, 1e6, 1e6, 1e5, 1e5, 1));
+  A.pump(holdPkt(0, 2, 1e6, 1e6, 1e5, 1e5, 1));
+  await A.tick();
+  ok("F4 parar após N pressionamentos", A.sent.includes("STOP"), A.sent);
+  A.dispose();
+}
+
+/* ACK do CONF com 8 campos e modo h */
+{
+  const A = createApp();
+  const c = A.get("parseAckConf")("#ACK CONF up f h 10000 100000 5000 5000 2500000");
+  ok("F4 eco de 8 campos", c && c.mode === "h" && c.hold_timeout_us === 2500000 && c.rest_us === 5000, c);
+  const old = A.get("parseAckConf")("#ACK CONF up f c 200000 100000 5000 5000");
+  ok("F4 eco antigo de 7 campos ainda lido", old && old.hold_timeout_us === null, old);
+  A.dispose();
 }
 
 done();

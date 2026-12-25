@@ -10,7 +10,7 @@
 
 const $ = (id) => document.getElementById(id);
 const fmtUs = (ns) => (ns === undefined || ns === null) ? "—"
-                      : Report.num(ns / 1000, ns < 100000 ? 2 : 1) + " µs";
+                      : Report.num(ns / 1000, Math.abs(ns) < 100000 ? 2 : 1) + " µs";
 
 /* ============================ tema claro/escuro ============================ */
 function readTheme() {
@@ -81,7 +81,18 @@ function showDataWarnings() {
 }
 
 /* ============================ configuração da tela ============================ */
-function currentMode() { return $("cfg-mode").value === "m" ? "motion" : "click"; }
+/* O que a tela mostra: o eixo, ou no modo h a métrica escolhida (F4). */
+function currentMode() {
+  const m = $("cfg-mode").value;
+  if (m === "h") return HOLD_FIELD[$("cfg-metric").value] ? $("cfg-metric").value : "hold_t1";
+  return m === "m" ? "motion" : "click";
+}
+
+/* Tempo máximo de um pressionamento (modo h): ms na tela, 10 ms a 4 s; µs no CONF. */
+const holdMaxUs = () => {
+  const v = Number($("cfg-holdmax").value);
+  return Math.round(Math.min(4000, Math.max(10, Number.isFinite(v) && v > 0 ? v : 2000)) * 1000);
+};
 
 /* 100 µs a 4 s: o lat_ns do frame é u32 e satura em 4,29 s (CONF_TIMEOUT_MAX_US). */
 function timeoutUs() {
@@ -90,7 +101,7 @@ function timeoutUs() {
 
 const confLine = () =>
   `CONF ${$("cfg-t0pull").value} ${$("cfg-edge").value} ${$("cfg-mode").value} ${holdoffUs()} ${timeoutUs()}` +
-  ` ${msFieldUs("cfg-rest")} ${msFieldUs("cfg-quiet")}`;
+  ` ${msFieldUs("cfg-rest")} ${msFieldUs("cfg-quiet")} ${holdMaxUs()}`;
 
 async function applyConf() {
   const cfg = parseAckConf(await command(confLine(), "CONF"));
@@ -185,7 +196,8 @@ function targetReached() {
 /* ============================ sessões ============================ */
 const esc = (s) => String(s).replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const axisOf = (s) => (s.cfg && s.cfg.mode === "m" ? "motion" : "click");
+const axisOf = (s) => (s.cfg && s.cfg.mode === "m" ? "motion" : s.cfg && s.cfg.mode === "h" ? "hold_t1" : "click");
+const axisName = (axis) => I18N.t(axis === "motion" ? "cfg.mode.m" : HOLD_FIELD[axis] ? "metric." + axis : "cfg.mode.c");
 const COMPARE_LABEL = { n: "rep.samples", min: "rep.min", p50: "rep.p50", mean: "rep.mean",
                         p95: "rep.p95", p99: "rep.p99", max: "rep.max", std: "rep.std" };
 
@@ -206,12 +218,12 @@ function fillSelect(sel, list, fallback) {
 function renderSessions() {
   const list = sessionList();
   $("sess-rows").innerHTML = list.slice().reverse().map((s) => {
-    const axis = axisOf(s), st = statsCached(s.data[axis]);
-    const n = s.data.click.length + s.data.motion.length;
+    const axis = axisOf(s), st = statsCached(viewSamples(s.data, axis));
+    const n = s.data.click.length + s.data.motion.length + (s.data.hold ? s.data.hold.length : 0);
     return `<tr><td><input class="sess-name" data-id="${s.id}" maxlength="40" value="${esc(sessionName(s))}" />` +
       (s.current ? ` <span class="note">${esc(I18N.t("sess.current"))}</span>` : "") + "</td>" +
       `<td>${s.meta && s.meta.mouse ? esc(s.meta.mouse) : "\u2014"}</td>` +
-      `<td>${esc(fmtTime(s.startedAt))}</td><td>${esc(I18N.t(axis === "motion" ? "cfg.mode.m" : "cfg.mode.c"))}</td>` +
+      `<td>${esc(fmtTime(s.startedAt))}</td><td>${esc(axisName(axis))}</td>` +
       `<td>${n}</td><td>${st ? esc(fmtUs(st.p50)) : "\u2014"}</td></tr>`;
   }).join("");
 
@@ -222,7 +234,7 @@ function renderSessions() {
   const prev = list.length > 1 ? list[list.length - 2].id : list[0].id;
   fillSelect(a, list, prev);
   fillSelect(b, list, list[list.length - 1].id);
-  const axis = $("cmp-axis").value === "motion" ? "motion" : "click";
+  const axis = ["motion", ...HOLD_METRICS].includes($("cmp-axis").value) ? $("cmp-axis").value : "click";
   const fmt = (key, v) => (v === null ? "\u2014" : key === "n" ? String(v) : fmtUs(v));
   const fmtDelta = (key, d) => (d === null ? "\u2014" : (d > 0 ? "+" : d < 0 ? "\u2212" : "") +
     (key === "n" ? String(Math.abs(d)) : fmtUs(Math.abs(d))));
@@ -362,7 +374,7 @@ function setUi(on) {
   /* setUi também redesenha (idioma, sessões): só a desconexão encerra o autoteste */
   if (!on) selftestDone();
   $("btn-selftest").disabled = !on || selftestTimer !== null;
-  const anyData = DATA.click.length > 0 || DATA.motion.length > 0;
+  const anyData = hasData(DATA);
   EXPORT_KINDS.forEach((kind) => {
     const btn = $("btn-export-" + kind);
     if (btn) btn.disabled = !anyData;
@@ -378,6 +390,7 @@ function setUi(on) {
 /* mode: null = preserva o eixo atual. holdoff em ms (a UI usa ms, o firmware µs). */
 const PRESETS = {
   fita:    { t0pull: "up", edge: "f", mode: "c", holdoff: 200 },
+  key:     { t0pull: "up", edge: "f", mode: "h", holdoff: 10 },
   optical: { t0pull: "f",  edge: "f", mode: null, holdoff: 200 },
   gx:      { t0pull: "f",  edge: "r", mode: "c", holdoff: 200 },
 };
@@ -394,6 +407,7 @@ function applyPreset(key) {
   $("cfg-edge").value = p.edge;
   if (p.mode) $("cfg-mode").value = p.mode;
   $("cfg-holdoff").value = p.holdoff;
+  holdUi();
   cfgNote();
 }
 
@@ -433,10 +447,20 @@ async function resetDevice() {
   $("cfg-timeout").value = FW_DEFAULT.timeout_us;
   $("cfg-rest").value = FW_DEFAULT.rest_ms;
   $("cfg-quiet").value = FW_DEFAULT.quiet_ms;
+  $("cfg-holdmax").value = FW_DEFAULT.hold_timeout_ms;
+  holdUi();
   deviceCfg = FW_DEFAULT;
   cfgNote();
   log.m(I18N.t("log.resetDone"));
   redraw();
+}
+
+/* Modo h (F4): a métrica e o tempo máximo só aparecem nele; o filtro de
+   movimento (F3), só fora dele. */
+function holdUi() {
+  const h = $("cfg-mode").value === "h";
+  for (const id of ["cfg-metric-wrap", "cfg-holdmax-wrap", "hold-note"]) $(id).classList.toggle("hidden", !h);
+  for (const id of ["flt-wrap"]) $(id).classList.toggle("hidden", h);
 }
 
 /* ============================ autoteste (F1) ============================ */
@@ -643,6 +667,8 @@ function bindUI() {
   };
   $("btn-reset").onclick = resetDevice;
   $("btn-selftest").onclick = runSelftest;
+  $("cfg-mode").addEventListener("change", () => { holdUi(); lastRedraw = 0; redraw(); });
+  $("cfg-metric").addEventListener("change", () => { lastRedraw = 0; redraw(); });
   const onFilter = () => { setMotionFilter($("flt-min").value, $("flt-max").value); lastRedraw = 0; redraw(); };
   $("flt-min").addEventListener("change", onFilter);
   $("flt-max").addEventListener("change", onFilter);
@@ -698,7 +724,8 @@ function readConfig() {
     mode: $("cfg-mode").value, holdoff_ms: holdoffMs(), holdoff_us: holdoffUs(),
     timeout_us: timeoutUs(),
     rest_ms: msFieldUs("cfg-rest") / 1000, rest_us: msFieldUs("cfg-rest"),
-    quiet_ms: msFieldUs("cfg-quiet") / 1000, quiet_us: msFieldUs("cfg-quiet")
+    quiet_ms: msFieldUs("cfg-quiet") / 1000, quiet_us: msFieldUs("cfg-quiet"),
+    hold_timeout_ms: holdMaxUs() / 1000, hold_timeout_us: holdMaxUs()
   };
 }
 
@@ -731,5 +758,6 @@ if (!("serial" in navigator)) {
 }
 applyTheme(readTheme());
 bindUI();
+holdUi();
 redraw();
 storeInit().then(() => { showStore(); renderSessions(); });

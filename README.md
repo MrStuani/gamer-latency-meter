@@ -244,6 +244,23 @@ lost packet costs the detail, never the sample. Without the wire everything
 works as before. Compiles and passes the PC tests; not yet validated on
 hardware.
 
+### Key / button hold duration (meter v2.4.0+)
+
+Mode **h** measures how long a key or mouse button is held, on the physical
+side (`T0`, both edges) and on the side the PC sees (`T1_CLICK`, the CH32
+click output, high while any button or key is held). Same wiring as the
+click test; `GP4` is not used. Each press and release gives one sample with
+four numbers: **reported hold** (`T1` rise to fall, the main one),
+**physical hold** (`T0` press to release), **press latency** and **release
+latency** (negative when `T1` falls before `T0`). The app shows the metric
+you pick, exports all four (one CSV block each, JSON `axes.hold`) and
+compares sessions by any of them. Use the "Key / button hold" preset: the
+holdoff debounces `T0` on both edges, so the click's 200&nbsp;ms would cut short
+taps. The hold is of the "any key" signal: in a chord it lasts until the
+last key is released, auto-repeat makes no new sample, and the keyboard's
+own scan and debounce are inside the measurement. The CH32 firmware is
+unchanged. Compiles and passes the PC tests; not yet validated on hardware.
+
 ### Measuring the motion axis (T1_MOTION)
 
 The translator's `PA1` motion pulse is generated from the **USB-HID data the PC
@@ -447,9 +464,10 @@ on a board** yet.
 
 ## Serial protocol
 
-Lines from host: `CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]`,
+Lines from host: `CONF <t0pull> <edge> <c|m|h> <holdoff_us> <timeout_us> [<rest_us> <quiet_us> [<hold_timeout_us>]]`,
 `START`, `STOP`, `STAT`, `VERSION`, `RESET`. Device replies with `#`-prefixed
-text and **20-byte measurement frames** (measure / timeout / order / dropped),
+text and **20-byte measurement frames** (measure / timeout / order / dropped;
+40-byte hold frames in mode h),
 each one in a protocol-v2 packet (COBS + CRC16, `0x00`-terminated) so a lost
 byte costs one packet instead of the stream's alignment. The app needs Pico
 firmware **v2.0.0** or later and says so if it finds an older one.

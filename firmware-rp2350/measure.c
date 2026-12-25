@@ -9,9 +9,9 @@ static const char *const PULL_NAME[] = { "f", "up", "down" };
 
 int conf_parse(const char *args, cfg_t *out) {
     char pull[8], e, m;
-    unsigned long ho, to, rest = CFG_REST_DEFAULT_US, quiet = CFG_QUIET_DEFAULT_US;
-    int n = sscanf(args, "%7s %c %c %lu %lu %lu %lu", pull, &e, &m, &ho, &to, &rest, &quiet);
-    if (n != 5 && n != 7) return CONF_ERR_SYNTAX;
+    unsigned long ho, to, rest = CFG_REST_DEFAULT_US, quiet = CFG_QUIET_DEFAULT_US, hold = CFG_HOLD_TIMEOUT_DEFAULT_US;
+    int n = sscanf(args, "%7s %c %c %lu %lu %lu %lu %lu", pull, &e, &m, &ho, &to, &rest, &quiet, &hold);
+    if (n != 5 && n != 7 && n != 8) return CONF_ERR_SYNTAX;
 
     uint8_t p;
     if      (!strcmp(pull, "f"))    p = PULL_FLOAT;
@@ -19,19 +19,21 @@ int conf_parse(const char *args, cfg_t *out) {
     else if (!strcmp(pull, "down")) p = PULL_DOWN;
     else return CONF_ERR_PULL;
 
-    if ((e != 'r' && e != 'f') || (m != 'c' && m != 'm') || ho > CONF_HOLDOFF_MAX_US ||
+    if ((e != 'r' && e != 'f') || (m != 'c' && m != 'm' && m != 'h') || ho > CONF_HOLDOFF_MAX_US ||
         to < CONF_TIMEOUT_MIN_US || to > CONF_TIMEOUT_MAX_US ||
-        rest > CONF_REST_MAX_US || quiet > CONF_QUIET_MAX_US)
+        rest > CONF_REST_MAX_US || quiet > CONF_QUIET_MAX_US ||
+        hold < CONF_HOLD_MIN_US || hold > CONF_HOLD_MAX_US)
         return CONF_ERR_RANGE;
 
-    *out = (cfg_t){ p, e == 'r', m == 'm', (uint32_t)ho, (uint32_t)to, (uint32_t)rest, (uint32_t)quiet };
+    *out = (cfg_t){ p, e == 'r', (uint8_t)(m == 'm' ? 1 : m == 'h' ? 2 : 0), (uint32_t)ho, (uint32_t)to,
+                    (uint32_t)rest, (uint32_t)quiet, (uint32_t)hold };
     return CONF_OK;
 }
 
 void conf_echo(char *buf, size_t n, const cfg_t *c) {
-    snprintf(buf, n, "%s %c %c %lu %lu %lu %lu", PULL_NAME[c->t0pull], c->t0_rising ? 'r' : 'f',
-             c->mode ? 'm' : 'c', (unsigned long)c->holdoff_us, (unsigned long)c->timeout_us,
-             (unsigned long)c->rest_us, (unsigned long)c->quiet_us);
+    snprintf(buf, n, "%s %c %c %lu %lu %lu %lu %lu", PULL_NAME[c->t0pull], c->t0_rising ? 'r' : 'f',
+             "cmh"[c->mode < 3 ? c->mode : 0], (unsigned long)c->holdoff_us, (unsigned long)c->timeout_us,
+             (unsigned long)c->rest_us, (unsigned long)c->quiet_us, (unsigned long)c->hold_timeout_us);
 }
 
 uint32_t ticks_to_ns(uint32_t dt, uint32_t hz) {

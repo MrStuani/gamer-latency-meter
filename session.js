@@ -8,14 +8,21 @@
 /* Amostras guardadas por eixo em cada sessão. Passando disso as novas não
    entram e são contadas (cut_click/cut_motion): o relatório e a tela avisam. */
 const MAX_SAMPLES = 100000;
-const DATA = { click: [], motion: [] };   // {seq, t0, t1, lat} + {dx, dy, btn} com detalhe (F3)
+/* click/motion: {seq, t0, t1, lat} + {dx, dy, btn} com detalhe (F3).
+   hold (F4, modo h): {seq, t0p, t0r, t1r, t1f, holdT1, holdT0, press, release, flags}, em ns. */
+const DATA = { click: [], motion: [], hold: [] };
+/* Métricas do modo h: cada uma vira um "eixo" {seq, lat} para a estatística,
+   os gráficos e o relatório. release pode ser negativo. */
+const HOLD_METRICS = ["hold_t1", "hold_t0", "press", "release"];
+const HOLD_FIELD = { hold_t1: "holdT1", hold_t0: "holdT0", press: "press", release: "release" };
+const hasData = (d) => Boolean(d.click.length || d.motion.length || (d.hold && d.hold.length));
 
 let running = false;
 let startedAt = 0;
 let elapsedFinal = 0;      // duração congelada no STOP/RESET/desconexão
 /* lost = frames que não chegaram (buraco no seq); corrupt = pacotes descartados no parser */
 /* detail = amostras que receberam o pacote de detalhes do CH32 (F3) */
-const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0, detail: 0 });
+const emptyCounters = () => ({ total: 0, timeouts: 0, drops: 0, lost: 0, corrupt: 0, cut_click: 0, cut_motion: 0, cut_hold: 0, detail: 0 });
 let stCounters = emptyCounters();
 /* Último seq recebido. null = desconhecido (depois de "Limpar", ou firmware
    sem número de sessão); 0 = START com número confirmado: o próximo é o 1. */
@@ -60,7 +67,7 @@ let lossLogged = 0;        // perdas já avisadas no log (o STAT automático che
 /* D4: parar sozinho após runTarget amostras válidas do eixo em teste (0 = sem
    limite). Vem do campo cfg-target: lido no START e quando o campo muda. */
 let runTarget = 0;
-const targetAxis = () => (sessionCfg && sessionCfg.mode === "m" ? "motion" : "click");
+const targetAxis = () => (sessionCfg && sessionCfg.mode === "m" ? "motion" : sessionCfg && sessionCfg.mode === "h" ? "hold" : "click");
 
 let deviceCfg = null;      // última configuração confirmada pelo dispositivo (eco do #ACK CONF)
 let sessionCfg = null;     // configuração confirmada da medição atual/última — vai para o relatório
@@ -91,10 +98,10 @@ const sessionList = () => sessions.concat([liveSession()]);
 /* Antes de um START: guarda a medição atual (se tiver amostras) como sessão,
    com cópia das amostras, e abre uma sessão nova. Respeita MAX_SESSIONS. */
 function archiveSession() {
-  if (DATA.click.length || DATA.motion.length) {
+  if (hasData(DATA)) {
     const s = liveSession();
     delete s.current;
-    s.data = { click: DATA.click.slice(), motion: DATA.motion.slice() };
+    s.data = { click: DATA.click.slice(), motion: DATA.motion.slice(), hold: DATA.hold.slice() };
     s.counters = { ...stCounters };
     s.dev = { ...devInfo };
     s.meta = { ...currentSession.meta };
@@ -154,8 +161,8 @@ function renameSession(id, name) {
    devolve o próprio array (estatística em cache); um grupo, as amostras juntas. */
 function axisSamples(ids, axis) {
   const list = (Array.isArray(ids) ? ids : [ids]).map(findSession).filter(Boolean);
-  if (list.length === 1) return list[0].data[axis];
-  return [].concat(...list.map((s) => s.data[axis]));
+  if (list.length === 1) return viewSamples(list[0].data, axis);
+  return [].concat(...list.map((s) => viewSamples(s.data, axis)));
 }
 
 /* Comparação de um eixo entre duas sessões (ou dois grupos de sessões): as
@@ -178,7 +185,7 @@ function sessionGroup(id, otherId, axis) {
   const mouse = me && me.meta ? me.meta.mouse : "";
   if (!mouse || (other && other.meta && other.meta.mouse === mouse)) return [id];
   return sessionList().filter((s) => s.id === id ||
-    (s.meta && s.meta.mouse === mouse && s.data[axis].length)).map((s) => s.id);
+    (s.meta && s.meta.mouse === mouse && viewSamples(s.data, axis).length)).map((s) => s.id);
 }
 
 /* D1: B − A das medianas com intervalo de 95% (compare.js). opts: group (juntar
@@ -186,7 +193,7 @@ function sessionGroup(id, otherId, axis) {
 function compareVerdict(aId, bId, axis, opts = {}) {
   const ga = opts.group ? sessionGroup(aId, bId, axis) : [aId];
   const gb = opts.group ? sessionGroup(bId, aId, axis) : [bId];
-  const side = (g) => g.map(findSession).filter(Boolean).map((s) => sortedLat(s.data[axis]));
+  const side = (g) => g.map(findSession).filter(Boolean).map((s) => sortedLat(viewSamples(s.data, axis)));
   const r = Compare.diffOfMedians(side(ga), side(gb), { floor: opts.floorNs || 0, sorted: true });
   return r && { ...r, idsA: ga, idsB: gb };
 }
@@ -217,8 +224,18 @@ function setMotionFilter(min, max) {
    na chave do cache do filtro. */
 let detailVersion = 0;
 const viewCache = new WeakMap();
+const holdCache = new WeakMap();
+function holdMetric(hold, key) {
+  const n = hold.length;
+  let c = holdCache.get(hold);
+  if (!c || c.n !== n || c.first !== hold[0] || c.last !== hold[n - 1]) { c = { n, first: hold[0], last: hold[n - 1] }; holdCache.set(hold, c); }
+  if (!c[key]) { const f = HOLD_FIELD[key]; c[key] = hold.map((r) => ({ seq: r.seq, lat: r[f] })); }
+  return c[key];
+}
+
 function viewSamples(data, axis) {
-  const arr = data[axis];
+  if (HOLD_FIELD[axis]) return holdMetric(data.hold || [], axis);
+  const arr = data[axis] || [];
   if (axis !== "motion" || !motionFilter) return arr;
   const key = motionFilter.min + ":" + motionFilter.max + ":" + detailVersion;
   const n = arr.length, c = viewCache.get(arr);
@@ -252,27 +269,28 @@ function stopClock() {
 
 /* Configuração no formato de readConfig(), a partir dos valores do firmware.
    rest/quiet null = firmware antigo, que não informa esses campos. */
-function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us, rest_us = null, quiet_us = null) {
+function cfgOf(t0pull, edge, mode, holdoff_us, timeout_us, rest_us = null, quiet_us = null, hold_timeout_us = null) {
   const ms = (us) => (us === null ? null : us / 1000);
   return { t0pull, edge, mode, holdoff_ms: holdoff_us / 1000, holdoff_us, timeout_us,
-           rest_ms: ms(rest_us), rest_us, quiet_ms: ms(quiet_us), quiet_us };
+           rest_ms: ms(rest_us), rest_us, quiet_ms: ms(quiet_us), quiet_us,
+           hold_timeout_ms: ms(hold_timeout_us), hold_timeout_us };
 }
 
-/* "#ACK CONF up f c 200000 100000 5000 5000" -> configuração confirmada.
-   O firmware até a v1.0.1 ecoa só os 5 primeiros campos. */
+/* "#ACK CONF up f c 200000 100000 5000 5000 2000000" -> configuração confirmada.
+   O firmware até a v1.0.1 ecoa só os 5 primeiros campos; até a v2.3.0, 7. */
 function parseAckConf(t) {
-  const m = /^#ACK CONF (\S+) ([rf]) ([cm]) (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
+  const m = /^#ACK CONF (\S+) ([rf]) ([cmh]) (\d+) (\d+)(?: (\d+) (\d+)(?: (\d+))?)?/.exec(t);
   if (!m) return null;
   const opt = (v) => (v === undefined ? null : Number(v));
-  return cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5]), opt(m[6]), opt(m[7]));
+  return cfgOf(m[1], m[2], m[3], Number(m[4]), Number(m[5]), opt(m[6]), opt(m[7]), opt(m[8]));
 }
 
 /* Duas configurações iguais: os campos que o firmware ecoa no #ACK CONF. */
-const CFG_KEYS = ["t0pull", "edge", "mode", "holdoff_us", "timeout_us", "rest_us", "quiet_us"];
+const CFG_KEYS = ["t0pull", "edge", "mode", "holdoff_us", "timeout_us", "rest_us", "quiet_us", "hold_timeout_us"];
 const sameCfg = (a, b) => Boolean(a && b) && CFG_KEYS.every((k) => a[k] === b[k]);
 
 function clearData() {
-  DATA.click.length = 0; DATA.motion.length = 0;
+  DATA.click.length = 0; DATA.motion.length = 0; DATA.hold.length = 0;
   stCounters = emptyCounters();
   lastSeq = null;
   devInfo.order = 0; devInfo.stray = 0; devInfo.bounce = 0;
@@ -283,7 +301,7 @@ function clearData() {
 
 /* Espelho do CFG_DEFAULT de firmware-rp2350/main.c: é o que o dispositivo usa
    depois do RESET. tests/app.smoke.mjs confere que os dois não divergem. */
-const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000, 5000, 5000);
+const FW_DEFAULT = cfgOf("f", "r", "c", 200000, 100000, 5000, 5000, 2000000);
 
 function reportContext() {
   return {
@@ -318,7 +336,7 @@ function sessionJson(id) {
 
 /* As guardadas e a atual, se tiver amostras. */
 function allSessionsJson() {
-  const list = sessionList().filter((s) => s.data.click.length || s.data.motion.length);
+  const list = sessionList().filter((s) => hasData(s.data));
   return JSON.stringify({ schema: SESS_SCHEMA, exported_at: new Date().toISOString(),
                           reports: list.map((s) => JSON.parse(sessionJson(s.id))) }, null, 2) + "\n";
 }
@@ -327,15 +345,15 @@ function allSessionsJson() {
    relatório inteiro (não dá para confiar no resto). Texto passa por
    cleanName/metaClean e é escapado na tela (esc, em app.js). */
 const isU32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
-const ONE_OF = { t0pull: ["f", "up", "down"], edge: ["r", "f"], mode: ["c", "m"] };
+const ONE_OF = { t0pull: ["f", "up", "down"], edge: ["r", "f"], mode: ["c", "m", "h"] };
 
 function cfgFrom(c) {
   if (!c || typeof c !== "object") return null;
   if (c.t0pull == null && c.edge == null && c.mode == null) return null;   // sessão sem config
   for (const k of Object.keys(ONE_OF)) if (!ONE_OF[k].includes(c[k])) throw new Error("config." + k);
   if (!isU32(c.holdoff_us) || !isU32(c.timeout_us)) throw new Error("config");
-  for (const k of ["rest_us", "quiet_us"]) if (c[k] != null && !isU32(c[k])) throw new Error("config." + k);
-  return cfgOf(c.t0pull, c.edge, c.mode, c.holdoff_us, c.timeout_us, c.rest_us ?? null, c.quiet_us ?? null);
+  for (const k of ["rest_us", "quiet_us", "hold_timeout_us"]) if (c[k] != null && !isU32(c[k])) throw new Error("config." + k);
+  return cfgOf(c.t0pull, c.edge, c.mode, c.holdoff_us, c.timeout_us, c.rest_us ?? null, c.quiet_us ?? null, c.hold_timeout_us ?? null);
 }
 
 function readingsFrom(ax) {
@@ -355,18 +373,32 @@ function readingsFrom(ax) {
   });
 }
 
-/* Um relatório (report@1/@2) -> sessão guardada, ou null se não for válido. */
+/* F4: leituras de duração (axes.hold.readings) -> DATA.hold. */
+function holdFrom(ax) {
+  if (ax === undefined || ax === null) return [];
+  if (typeof ax !== "object" || !Array.isArray(ax.readings) || ax.readings.length > MAX_SAMPLES) throw new Error("axes.hold");
+  const ns = (v, neg) => typeof v === "number" && Number.isFinite(v) && v <= 1e10 && (neg ? v >= -1e10 : v >= 0);
+  return ax.readings.map((r) => {
+    if (!r || !isU32(r.seq) || !ns(r.hold_t1_ns) || !ns(r.hold_t0_ns) || !ns(r.press_ns) || !ns(r.release_ns, true) ||
+        !(r.flags === undefined || (Number.isInteger(r.flags) && r.flags >= 0 && r.flags <= 255))) throw new Error("readings.hold");
+    return { seq: r.seq, t0p: null, t0r: null, t1r: null, t1f: null, holdT1: r.hold_t1_ns, holdT0: r.hold_t0_ns,
+             press: r.press_ns, release: r.release_ns, flags: r.flags || 0 };
+  });
+}
+
+/* Um relatório (report@1/@2/@3) -> sessão guardada, ou null se não for válido. */
 function sessionFromReport(j) {
   try {
     if (!j || typeof j !== "object" || !REPORT_SCHEMAS.includes(j.schema)) return null;
     if (!j.axes || typeof j.axes !== "object" || Array.isArray(j.axes)) return null;
-    const data = { click: readingsFrom(j.axes.click), motion: readingsFrom(j.axes.motion) };
+    const data = { click: readingsFrom(j.axes.click), motion: readingsFrom(j.axes.motion), hold: holdFrom(j.axes.hold) };
     const k = j.counters && typeof j.counters === "object" ? j.counters : {};
     const num = (v) => (isU32(v) ? v : 0);
     const counters = emptyCounters();
     for (const key of Object.keys(counters)) counters[key] = num(k[key]);
     counters.cut_click = num(j.axes.click && j.axes.click.cut);
     counters.cut_motion = num(j.axes.motion && j.axes.motion.cut);
+    counters.cut_hold = num(j.axes.hold && j.axes.hold.cut);
     const dev = { ver: typeof j.firmware === "string" ? j.firmware.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 80) : null,
                   hz: isU32(j.clock_hz) ? j.clock_hz : null,
                   order: num(k.order), stray: num(k.stray), bounce: num(k.bounce) };
@@ -446,7 +478,7 @@ function storeLoad() {
         const recs = Array.isArray(e.target.result) ? e.target.result : [];
         for (const rec of recs) { const s = sessionFromRecord(rec); if (s) pushSession(s, true); }
         /* a atual (vazia) fica com o número depois das restauradas */
-        if (recs.length && !DATA.click.length && !DATA.motion.length) currentSession.id = ++sessionSeq;
+        if (recs.length && !hasData(DATA)) currentSession.id = ++sessionSeq;
         resolve();
       };
     } catch (e) { reject(e); }
@@ -462,8 +494,10 @@ function sessionFromRecord(r) {
   try {
     if (!r || r.v !== 1 || !r.data || !Array.isArray(r.data.click) || !Array.isArray(r.data.motion)) return null;
     const okRow = (x) => x && isU32(x.seq) && typeof x.lat === "number" && Number.isFinite(x.lat);
+    const okHold = (x) => x && isU32(x.seq) && ["holdT1", "holdT0", "press", "release"].every((k) => typeof x[k] === "number" && Number.isFinite(x[k]));
     const data = { click: r.data.click.filter(okRow).slice(0, MAX_SAMPLES),
-                   motion: r.data.motion.filter(okRow).slice(0, MAX_SAMPLES) };
+                   motion: r.data.motion.filter(okRow).slice(0, MAX_SAMPLES),
+                   hold: Array.isArray(r.data.hold) ? r.data.hold.filter(okHold).slice(0, MAX_SAMPLES) : [] };
     const meta = emptyMeta();
     for (const k of Report.META_KEYS) meta[k] = Report.metaClean(r.meta && r.meta[k]);
     let cfg = null;

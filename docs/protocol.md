@@ -59,17 +59,22 @@ lat_ns        = lat_ciclos × 1e9 / f_clk   (satura em 0xFFFFFFFF ≈ 4,29 s)
 ### host → device (linhas ASCII, terminadas em `\n`)
 
 ```
-CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us>]
+CONF <t0pull> <edge> <mode> <holdoff_us> <timeout_us> [<rest_us> <quiet_us> [<hold_timeout_us>]]
     t0pull     f | up | down
-    edge       r | f            (qual borda do T0 conta como "ação")
-    mode       c | m            (eixo em teste: c=CLICK  m=MOTION)
+    edge       r | f            (qual borda do T0 conta como "ação"; no modo h, o aperto)
+    mode       c | m | h        (c=CLICK  m=MOTION  h=duração do pressionamento, v2.4.0)
     holdoff_us µs (T0 ignorado até holdoff_us após o último T0 aceito, default 200000 = 200 ms)
     timeout_us µs (watchdog T0→T1, 100 a 4000000, default 100000; o lat_ns u32 satura em 4,29 s)
     rest_us    µs (T0 precisa ficar em repouso por rest_us antes de rearmar; 0 a 1000000, default 5000, 0 desliga)
     quiet_us   µs (nenhum T1 do eixo nos quiet_us antes do T0; 0 a 1000000, default 5000, 0 desliga)
+    hold_timeout_us
+               µs (modo h: o pressionamento inteiro, do aperto à última borda,
+               dentro disto; 10000 a 4000000, default 2000000; o hold_t1_ns u32
+               satura em 4,29 s)
 
     rest_us e quiet_us são opcionais (desde a v1.1.0): sem eles valem os
-    defaults. O #ACK CONF sempre ecoa os 7 campos; a v1.0.1 ecoava 5.
+    defaults; hold_timeout_us também (v2.4.0), e só vem depois dos dois.
+    O #ACK CONF ecoa os 8 campos desde a v2.4.0 (7 até a v2.3.0, 5 na v1.0.1).
 
 START          (zera os contadores, rearma as SMs e inicia a medição;
                 responde #ACK START <n>, o número da sessão, desde a v2.1.0)
@@ -94,6 +99,7 @@ Exemplos:
 ```
 CONF f r c 200000 100000 5000 5000
 CONF up f m 200000 100000 0 2000
+CONF up f h 10000 100000 5000 5000 2000000
 START
 ```
 
@@ -211,10 +217,66 @@ STOP / RESET                           ─▶ parado; pendente limpo
   `quiet_us` do último T1 do eixo (casado ou não) vira ORDER. Rearmar as SMs
   esquece o último T1, porque o contador do PIO recomeça.
 
+## Duração do pressionamento (modo `h`, F4, desde a v2.4.0)
+
+Mede quanto tempo uma tecla (ou botão do mouse) fica apertada, do lado físico
+(T0) e do lado reportado ao PC (T1_CLICK = PA0 do CH32, alto enquanto um botão
+ou qualquer tecla está apertado). O firmware do CH32 não muda.
+
+```
+hold_t1  = t1_desce - t1_sobe     (duração reportada, o dado principal)
+hold_t0  = t0_solta - t0_aperta   (duração física)
+press    = t1_sobe  - t0_aperta   (latência do aperto, a mesma do modo c)
+release  = t1_desce - t0_solta    (latência da soltura; negativa se o T1 desce antes)
+```
+
+São 4 SMs no PIO0, ligadas juntas (mesma base de tempo): SM0 = T0 na borda
+de `edge` (aperto), SM1 = GP3 subindo, SM2 = GP3 descendo, SM3 = T0 na outra
+borda (soltura). O GP4 não é lido. O core 1 põe cada borda numa fila por SM e
+as processa em ordem de tempo (comparação com volta de 32 bits), só depois de
+100 µs, para não tratar uma borda antes de outra mais antiga que ainda não
+saiu de outra FIFO (`firmware-rp2350/hold.c`).
+
+- O `holdoff_us` faz o debounce do T0 **nas duas bordas**: um aperto até
+  `holdoff_us` depois do último aperto ou da última soltura, e uma soltura até
+  `holdoff_us` depois do aperto, são `bounce`. Numa tecla, 5 a 10 ms (preset
+  "Tecla / botão" do app); os 200 ms do clique cortariam toques curtos.
+- `rest_us` e `quiet_us` valem como no modo c: o aperto precisa de T0 parado
+  por `rest_us`, e um aperto com o T1 alto ou com o T1 subindo nos `quiet_us`
+  antes vira ORDER (o T1 não é deste aperto).
+- A amostra sai quando chegaram as quatro bordas; as duas descidas podem vir
+  em qualquer ordem.
+- TIMEOUT: o T1 não subiu em `timeout_us`, ou o pressionamento passou de
+  `hold_timeout_us` (T1 ou T0 que não desceram).
+- DROPPED: novo aperto com o anterior ainda esperando a descida do T1.
+- Sem T0 esperando, uma subida de T1 conta `stray`.
+
+Cada pressionamento vai num pacote `kind = 3`, 40 bytes, little-endian. Os 8
+primeiros bytes seguem o frame de 20, e o `seq` é o mesmo contador:
+
+```
+0   1  tipo        0=MEASURE 1=TIMEOUT 2=ORDER 3=DROPPED
+1   1  modo        2
+2   1  flags       bit0 = T1 desceu antes do T0 (release negativo)
+3   1  sessão      o <n> do #ACK START
+4   4  seq         u32
+8   4  t0_aperta   u32 (contagem PIO, 1 = 2 ciclos; 0 quando não houve)
+12  4  t0_solta    u32
+16  4  t1_sobe     u32
+20  4  t1_desce    u32
+24  4  hold_t1_ns  u32
+28  4  hold_t0_ns  u32
+32  4  press_ns    u32
+36  4  release_ns  i32
+```
+
+Num TIMEOUT ou DROPPED vão as bordas e os tempos que existirem; o resto é 0.
+Os detalhes do report (F3) não são associados no modo h.
+
 ## Estatísticas expostas (`STAT`)
 
 ```
-#STAT run=<0|1> mode=<c|m> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> bounce=<n> fifo_full=<n> ring_ovf=<n> stall_t0=<n> stall_t1=<n> sess=<n> hz=<clk_sys>
+#STAT run=<0|1> mode=<c|m|h> ok=<n> timeouts=<n> drops=<n> order=<n> stray=<n> bounce=<n> fifo_full=<n> ring_ovf=<n> stall_t0=<n> stall_t1=<n> sess=<n> hz=<clk_sys>
 ```
 
 | Campo | Significado |
@@ -235,8 +297,13 @@ O app mostra `bounce` e as perdas no medidor, exporta todos esses contadores e
 alerta (tela, log e relatório) quando `fifo_full`, `ring_ovf`, `stall_t0` ou
 `stall_t1` passa de zero: a medição pode ter perdido bordas.
 
+No modo h os contadores são os do pressionamento (`ok` = amostras, `bounce`
+inclui as solturas com bounce) e `fifo_full` soma as bordas perdidas com uma
+fila interna cheia.
+
 Todos os contadores são zerados por `START` e `RESET`. O resto da configuração
-ativa (pull, borda, holdoff, timeout, repouso, silêncio) vem no eco do `#ACK CONF`.
+ativa (pull, borda, holdoff, timeout, repouso, silêncio, duração máxima) vem no
+eco do `#ACK CONF`.
 
 ## Relatórios (lado web)
 
@@ -253,8 +320,8 @@ unidade  = µs se a mediana do eixo < 1 ms, senão ms   (1 unidade por bloco)
 |----------|----------|
 | `.txt` | cabeçalho (data, `#VER`, `hz=`, resolução, config, duração, descartados — incluindo perdidos e corrompidos), seções por eixo, min/mediana/média/p95/p99/máx/desvio, histograma ASCII e as 20 piores amostras com `seq` |
 | `.md` | os mesmos números em tabelas Markdown |
-| `.csv` | bloco por eixo: metadados em `#`, colunas `"sample","seq","latency_us|latency_ms"`, BOM UTF-8 |
-| `.json` | `schema: gamer-latency-meter/report@2`; `stats` em ns exatos + `display` formatado; `readings` só com `seq` + `latency_ns`; `meta` = o que foi medido (`mouse`, `mouse_firmware`, `polling`, `switch_mode`, `t0_source`, `translator`, `note`; `null` quando vazio). O `report@2` é o `report@1` com `meta` e `started_at` (ISO 8601 ou `null`). Exportar todas as sessões gera `schema: gamer-latency-meter/sessions@1` com `exported_at` e `reports` (uma lista de `report@2`); o app importa os três formatos. |
+| `.csv` | bloco por eixo (no modo h, por métrica): metadados em `#`, colunas `"sample","seq","latency_us|latency_ms"` (+ `dx,dy,buttons` nos blocos com detalhe), BOM UTF-8 |
+| `.json` | `schema: gamer-latency-meter/report@3`; `stats` em ns exatos + `display` formatado; `readings` com `seq` + `latency_ns` (+ `dx`, `dy`, `buttons` quando houve detalhe, F3); `filter` do movimento; `meta` = o que foi medido (`mouse`, `mouse_firmware`, `polling`, `switch_mode`, `t0_source`, `translator`, `note`; `null` quando vazio). No modo h (F4) o único eixo é `axes.hold`: `metrics.hold_t1/hold_t0/press/release` com `stats` e `display`, e `readings` com `seq`, `hold_t1_ns`, `hold_t0_ns`, `press_ns`, `release_ns` (pode ser negativo) e `flags`; `config` leva `hold_timeout_us`. O `report@2` era o `report@1` com `meta` e `started_at`. Exportar todas as sessões gera `schema: gamer-latency-meter/sessions@1` com `exported_at` e `reports`; o app importa `report@1`, `@2`, `@3` e `sessions@1`. |
 
 Decisões deliberadas:
 

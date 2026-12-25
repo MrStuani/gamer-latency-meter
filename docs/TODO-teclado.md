@@ -1,6 +1,6 @@
-# TODO — Teclado: duração do pressionamento (hold)
+# Teclado: duração do pressionamento (hold)
 
-Status: planejamento fechado, implementação pendente (adiada). Contrato de dados reescrito para o protocolo v2 na revisão E6.
+Status: **implementado** no medidor v2.4.0 (F4); compila e passa nos testes, falta validar na bancada. O plano original está resumido abaixo; o contrato de dados que vale é o de `docs/protocol.md`.
 
 ## Escopo
 
@@ -77,64 +77,33 @@ offset  size  field
 - O app (`parser.js`) despacha pelo `kind`: `1` → `handleFrame`, `3` →
   `handleHold`, `2` → texto. Pacote com `kind` desconhecido é descartado e
   contado como `corrupt`, então um app antigo ignora o hold sem quebrar.
-- O anel core 1 → core 0 hoje tem slots de 20 bytes (`RING_N`). Para o hold:
-  slots de 40 bytes com o tamanho junto, ou um anel separado.
+- O anel core 1 → core 0 tem slots de 40 bytes com o tipo e o tamanho.
 
-## Fase 1 — RP2350 + PIO
+## O que foi feito (F4, medidor v2.4.0)
 
-- [ ] Criar `MODE_HOLD=2`; `CONF` aceita modo `h`.
-- [ ] Em hold, usar **4 SMs no PIO0**: `T0 rise`, `T0 fall`, `T1 rise`, `T1 fall`, com `pio_enable_sm_mask_in_sync(pio, 0xF)`.
-- [ ] Preservar o modo mouse atual (3 SMs: T0, T1_CLICK, T1_MOTION).
-- [ ] Usar `cfg.t0_rising` para definir qual borda do T0 é o “press” (T0 pode ser ativo alto ou baixo).
-- [ ] Ler e intercalar as 4 FIFOs por timestamp, com comparação wrap-aware de 32 bits.
-- [ ] FSM: `T0 press → T1 rise → T1 fall + T0 fall`; aceitar as duas descidas em qualquer ordem e marcar `release_before_t0`.
-- [ ] Debounce do T0 nas duas bordas; reutilizar `holdoff_us` (preset de teclado com 5–10 ms).
-- [ ] Timeout de press/T0 release usando `timeout_us`; novo `hold_timeout_us` opcional (8º argumento do `CONF`, depois de `rest_us` e `quiet_us`; default ~5 s).
-- [ ] Descartar como `TIMEOUT` se qualquer uma das quatro bordas não chegar.
-- [ ] Calcular `hold_t1`, `hold_t0`, `press` e `release`; tratar wrap e limite de ~57 s.
-- [ ] Emitir o frame de hold (`kind = 3`, 40 bytes) com `proto_pack`; ajustar ring/drain para frames de 20 e 40 bytes.
-- [ ] `STAT` passa a imprimir `mode=h` e os contadores de hold.
-- [ ] Validar no osciloscópio que as 4 SMs continuam em lockstep.
+Firmware (`firmware-rp2350/hold.c`, `hold.h`, `main.c`, `measure.c`):
+- `CONF` aceita o modo `h` e o 8º campo `hold_timeout_us` (10 ms a 4 s,
+  default 2 s: o `hold_t1_ns` u32 satura em 4,29 s, não em 57 s).
+- 4 SMs no PIO0 ligadas juntas; o modo c/m continua com 3.
+- Filas por SM, processadas em ordem de tempo com volta de 32 bits e 100 µs
+  de margem; debounce do T0 nas duas bordas pelo `holdoff_us`.
+- Frame `kind = 3` de 40 bytes; o anel do core 1 tem slots de 40 bytes com o
+  tipo e o tamanho. `STAT` com `mode=h` e os contadores do hold.
 
-## Fase 2 — Web app
+App: modo "Duração do pressionamento" e preset "Tecla / botão" (não houve
+seletor de dispositivo); seletor da métrica na tela; campo do
+pressionamento mais longo; comparação de sessões por qualquer das 4 métricas.
 
-- [ ] Seletor “Dispositivo: mouse/teclado”, persistido em `localStorage`.
-- [ ] Modo “Key hold (T1_CLICK)” em teclado; esconder/ignorar motion.
-- [ ] Parser: despachar `kind = 3` para `handleHold` e novo `DATA.hold`; mesmo filtro de sessão e regra de `seq`.
-- [ ] Guardar `{seq, holdT1, holdT0, press, release, flags, timestamps}`.
-- [ ] Seletor de métrica para gráfico/estatísticas: `hold T1` (default), `hold T0`, `press`, `release`.
-- [ ] Gráfico de dispersão `seq × métrica` e histograma da métrica ativa.
-- [ ] Cards de estatísticas para as 4 métricas: min, mediana, média, p95, p99, max, std.
-- [ ] Config: enviar `CONF ... h ... <hold_timeout_us>`; preset de teclado (contato/chave, holdoff maior).
-- [ ] Adaptar textos, legendas e estados vazios para teclado/hold.
-- [ ] Manter o fluxo de mouse sem alterações visuais.
+Relatórios: título próprio ("relatório de duração do pressionamento"); as 4
+métricas como seções no `.txt`/`.md` e como blocos no `.csv`; no `.json`,
+`axes.hold` com `metrics.*` (stats e display) e `readings` (uma por
+pressionamento, com as 4 durações e as flags), no `report@3`. A importação
+lê de volta. Sem campo `device`: o `config.mode = "h"` já diz.
 
-## Fase 3 — Relatórios + i18n
+Testes: `tests/hold.test.c` (máquina de estados e CONF), F4 em
+`tests/fase_f.test.mjs` (parser, tela, relatórios, importação).
 
-- [ ] Título próprio: “KEYBOARD HOLD REPORT”.
-- [ ] Eixo aditivo `hold` com 4 métricas: `hold_t1`, `hold_t0`, `press`, `release`.
-- [ ] `.txt`/`.md`: sumário por métrica; histograma e “piores samples” para `hold_t1`.
-- [ ] `.csv`: um bloco por métrica, mantendo `"sample","seq","latency_us|ms"`; unidade escolhida pela mediana de cada métrica.
-- [ ] `.json`: `axes.hold.metrics.*` com stats, display e readings; subir para `report@3` (o app continua lendo `report@1`/`@2`) e incluir `device`.
-- [ ] Metadados: `device=keyboard`, `mode=h`, `hold_timeout_us`.
-- [ ] Novas chaves i18n nos 10 idiomas e paridade no `tests/i18n.test.mjs`.
-- [ ] Exportar hold nos 4 formatos; mouse continua exportando click/motion como hoje.
-
-## Fase 4 — Testes
-
-- [ ] Node: pacote `kind = 3`, 4 métricas, frames de medição e de hold misturados no mesmo stream, `kind` desconhecido descartado, i18n.
-- [ ] Relatório: fixtures de hold para txt/md/csv/json, incluindo `release_ns` negativo.
-- [ ] App smoke: seleção de teclado, modo hold, injeção de frames e exportação.
-- [ ] Hardware: hold curto/longo, bounce, acorde, modificador, repetição, release + novo press, timeout, mouse sem regressão.
-- [ ] Critérios: 1 sample por press-release; repetição não gera sample; T0_fall ausente vira timeout; mouse continua passando 110/181/56.
-
-## Fase 5 — Documentação
-
-- [ ] README: seção “Keyboard hold duration”, wiring do T0, o que é `hold_t1` vs `hold_t0`.
-- [ ] `docs/protocol.md`: `mode=h`, pacote `kind = 3` (payload de 40 bytes), argumento novo do `CONF`, `STAT mode=h`.
-- [ ] Explicar que `press`/`release` são derivados e que `release` pode ser negativo.
-- [ ] Ressalvas: “qualquer tecla”; scan/debounce do teclado está dentro da medição; a resolução de 13 ns não é a resolução do hold; não mede polling rate; não distingue tecla.
-- [ ] Registrar que o firmware WCH não foi alterado e que teclados não suportados por ele continuam fora do escopo.
+Falta a bancada: `docs/bancada.md`, item 11.
 
 ## Limitações que a documentação precisa assumir
 
