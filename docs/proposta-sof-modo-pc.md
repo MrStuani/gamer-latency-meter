@@ -1,6 +1,10 @@
 # Proposta: fase do polling (SOF) e modo "como no PC"
 
-Status: **proposta, sem código**. Os dois itens mudam o que o tradutor CH32
+Status: **implementado para teste, sem validação de bancada** (`src/poll_sched.c`
+e `Poll_Sync` em `src/main.c`): o TIM3 é alinhado ao SOF e a consulta segue o
+`bInterval`. Se o SOF não aparecer, o firmware avisa no log e volta à fase livre.
+
+Texto original da proposta: os dois itens mudam o que o tradutor CH32
 mede e só podem ser validados na bancada. Este documento descreve o problema,
 as opções e o que medir antes de escolher uma.
 

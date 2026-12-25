@@ -1,7 +1,8 @@
 /*
  * CH32V307 — USB HID 8kHz → GPIO: Bare-Metal Latency Measurement
  *
- * Single HID device (mouse or keyboard) on USBHS port, polling at 8kHz (125us/microframe).
+ * Single HID device (mouse or keyboard) on USBHS port. The poll is locked to the
+ * USB SOF and runs at the rate the device asks for (bInterval), like a PC.
  * GPIO outputs:
  *   PA0 — click level (HIGH = pressed)
  *   PA1 — motion pulse (TIM2 CH2 one-shot, rises ~1us after the ISR, 10us wide, 100% hardware)
@@ -9,10 +10,17 @@
  *   PA4 — status LED (off = not enumerated, blink = real USB IN errors,
  *         solid = polling healthy; a NAK from an idle mouse is not an error)
  *   PA5 — click LED, bit-exact copy of PA0 in the same atomic write
+ *   PB10 — USART3 TX, 3 Mbps: one 16-byte detail packet per mouse report
+ *          (dx, dy, buttons; detail_pkt.h) to the meter's GP5. Content only:
+ *          the edges on PA0/PA1 stay the timing reference.
  */
 
 #include "usb_host_config.h"
+#include "wch_irq.h"
 #include "hid_report_parser.h"
+#include "poll_sched.h"
+#include "click.h"
+#include "detail_pkt.h"
 #include "ch32v30x_usbfs_device.h"
 
 /******************************************************************************/
@@ -31,6 +39,21 @@
 #define CLICK_OUT_HIGH()  GPIOA->BSHR = PIN_CLICK | PIN_LED_CLICK
 #define CLICK_OUT_LOW()   GPIOA->BCR  = PIN_CLICK | PIN_LED_CLICK
 
+#define FW_VERSION "ch32v307-usbhid-latency v1.2.0"
+
+/* 1 = send the report detail packet on USART3/PB10 (default). */
+#ifndef DETAIL_UART
+#define DETAIL_UART 1
+#endif
+#define DETAIL_BAUD 3000000u
+
+/* 1 = poll at the endpoint's bInterval, like a PC (default).
+   0 = poll every device at 8 kHz, as this firmware did before. */
+#ifndef POLL_LIKE_PC
+#define POLL_LIKE_PC 1
+#endif
+#define POLL_MODE_NAME (POLL_LIKE_PC ? "bInterval (like a PC)" : "8k (HS 8 kHz, FS/LS 1 kHz)")
+
 /* Boot-keyboard report is 8 bytes (modifier, reserved, 6 keycodes); it sizes
    s_hid_buf and bounds the key scan loop. */
 #define BOOT_KEYB_LEN   8
@@ -43,7 +66,14 @@ uint8_t          DevDesc_Buf[ 18 ];
 uint8_t          Com_Buf[ DEF_COM_BUF_LEN ];
 
 volatile uint8_t g_button_state = 0;
-volatile uint8_t g_click_armed = 0;
+volatile uint8_t g_click_armed = 0;      /* keyboard path only */
+
+/* Mouse click rule (click.c). The ISR owns g_click; the main loop only asks
+   for a reset (enumeration, or "BTN" from the PC), which the ISR applies at
+   its next mouse report, so the state never changes under its feet. */
+static click_t           g_click;
+static volatile uint32_t g_btn_mask        = CLICK_ANY;
+static volatile uint8_t  g_click_reset_req = 1;
 
 /* Generic HID reports can be bigger than the 8-byte boot format (Report ID +
    buttons + wheel + X/Y/z + vendors), so the polling buffer is 64 bytes. The
@@ -96,6 +126,26 @@ volatile uint16_t g_motion_suppress_ticks = 0; /* 400 ticks == 50 ms */
    gains no instruction at all. The 10 ms loop consumes and clears it. */
 volatile uint8_t g_usb_err = 0;
 
+/* Work the ISR hands to the main loop (C3): clearing a STALL is a full control
+   transfer (100 us waits, up to 10000 NAK retries), and printf shares the CDC
+   ring with the main loop. The ISR only raises the flag; while a STALL waits
+   for repair the ISR stops polling, so the two never share the host. */
+static volatile uint8_t g_stall_pending = 0;
+static volatile uint8_t g_det_print     = 0;   /* report id to announce, 0 = none */
+
+/* Which ticks poll, and the TIM3 tick count (8 kHz) used as a clock. */
+static poll_sched_t      g_sched  = { 1, 0 };
+static volatile uint32_t g_ticks  = 0;
+
+#if DETAIL_UART
+/* Report detail (detail_pkt.h). The ISR owns all of these. The DMA reads
+   s_det_buf; the ISR only rewrites it once the DMA has sent all 16 bytes. */
+static uint8_t           s_det_buf[DETAIL_PKT_LEN];
+static uint8_t           g_det_seq, g_det_clk, g_det_mot;
+static volatile uint32_t g_det_drop;          /* DMA still busy: packet skipped */
+#endif
+static uint8_t           g_locked = 0;   /* poll phase locked to the SOF */
+
 __attribute__((aligned(4))) static uint8_t s_hid_buf[HID_REPORT_BUF_LEN];
 
 /* Setup requests: SetupGetDevDesc, SetupGetCfgDesc, SetupSetAddr, SetupSetConfig
@@ -123,6 +173,58 @@ static void GPIO_Init_All(void)
     GPIO_Init(GPIOA, &GPIO_InitStructure);
     GPIO_ResetBits(GPIOA, PIN_MOTION);
 }
+
+/******************************************************************************/
+/* USART3 TX on PB10, 3 Mbps (PCLK1 72 MHz / 16 / 1.5), fed by DMA1 channel 2.
+   TX only: the meter never answers. 16 bytes take 53 us, under the 125 us
+   poll period. */
+#if DETAIL_UART
+static void Detail_Uart_Init(void)
+{
+    GPIO_InitTypeDef  g = {0};
+    USART_InitTypeDef u = {0};
+
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB, ENABLE);
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_USART3, ENABLE);
+    RCC_AHBPeriphClockCmd(RCC_AHBPeriph_DMA1, ENABLE);
+
+    g.GPIO_Pin   = GPIO_Pin_10;
+    g.GPIO_Mode  = GPIO_Mode_AF_PP;
+    g.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_Init(GPIOB, &g);
+
+    u.USART_BaudRate            = DETAIL_BAUD;
+    u.USART_WordLength          = USART_WordLength_8b;
+    u.USART_StopBits            = USART_StopBits_1;
+    u.USART_Parity              = USART_Parity_No;
+    u.USART_HardwareFlowControl = USART_HardwareFlowControl_None;
+    u.USART_Mode                = USART_Mode_Tx;
+    USART_Init(USART3, &u);
+    USART_DMACmd(USART3, USART_DMAReq_Tx, ENABLE);
+    USART_Cmd(USART3, ENABLE);
+
+    /* memory -> peripheral, 8 bit, memory increment, normal mode, high priority */
+    DMA1_Channel2->CFGR  = 0;
+    DMA1_Channel2->PADDR = (uint32_t)&USART3->DATAR;
+    DMA1_Channel2->MADDR = (uint32_t)s_det_buf;
+    DMA1_Channel2->CNTR  = 0;
+    DMA1_Channel2->CFGR  = DMA_CFGR1_DIR | DMA_CFGR1_MINC | DMA_CFGR1_PL_1;
+}
+
+/* From the poll ISR: pack and start the DMA, never wait. A packet that finds
+   the DMA busy is skipped; its seq is used anyway so the meter sees the gap. */
+static inline void Detail_Send(int32_t dx, int32_t dy, uint32_t buttons, uint8_t flags)
+{
+    if (flags & DETAIL_F_CLICK)  g_det_clk++;
+    if (flags & DETAIL_F_MOTION) g_det_mot++;
+    uint8_t seq = g_det_seq++;
+    if (DMA1_Channel2->CNTR != 0) { g_det_drop++; return; }
+    DMA1_Channel2->CFGR &= ~DMA_CFGR1_EN;
+    detail_pack(s_det_buf, seq, g_ticks * 125u, dx, dy, buttons, flags, g_det_clk, g_det_mot);
+    DMA1_Channel2->CNTR = DETAIL_PKT_LEN;
+    DMA1_Channel2->CFGR |= DMA_CFGR1_EN;
+}
+#endif
 
 /******************************************************************************/
 /* TIM2 PWM One-Shot — Motion pulse 100% hardware
@@ -190,23 +292,28 @@ static void TIM3_Init_8KHz(void)
 
 /******************************************************************************/
 /* TIM3 ISR — The critical path (~16us of 125us available) */
-void TIM3_IRQHandler(void) __attribute__((interrupt("WCH-Interrupt-fast")));
+void TIM3_IRQHandler(void) WCH_IRQ;
 void TIM3_IRQHandler(void)
 {
     if (TIM_GetITStatus(TIM3, TIM_IT_Update) == RESET) return;
     TIM_ClearITPendingBit(TIM3, TIM_IT_Update);
+    g_ticks++;
+
+    if (g_motion_suppress_ticks && Ctl.InterfaceNum)
+        g_motion_suppress_ticks--;   /* time window since enumeration */
+
+    /* Not this device's turn: a PC would not ask now either. */
+    if (!poll_sched_due(&g_sched)) return;
 
     GPIOA->BSHR = PIN_DEBUG;
 
-    /* No HID interface enumerated yet (e.g. device disconnected) */
-    if (Ctl.InterfaceNum == 0)
+    /* No HID interface enumerated yet (e.g. device disconnected), or a STALL
+       waiting for the main loop to clear it */
+    if (Ctl.InterfaceNum == 0 || g_stall_pending)
     {
         GPIOA->BCR = PIN_DEBUG;
         return;
     }
-
-    if (g_motion_suppress_ticks)
-        g_motion_suppress_ticks--;   /* time window since enumeration */
 
     uint16_t len;
     uint8_t s = USBHSH_GetEndpData(
@@ -264,8 +371,7 @@ void TIM3_IRQHandler(void)
                             Ctl.Interface[0].KeyOffset = 2;
                         }
                         Ctl.Interface[0].ReportID = g_det_report_id;
-                        printf("[hid] live: report_id=%u, empirical layout\r\n",
-                               g_det_report_id);
+                        g_det_print = g_det_report_id;   /* printed by the main loop */
 #if HID_CDC_DIAG
                         g_diag_dirty = 1;
 #endif
@@ -284,7 +390,7 @@ void TIM3_IRQHandler(void)
 
         if (frame_ok && Ctl.Interface[0].Type == DEC_MOUSE)
         {
-            int32_t buttons;
+            uint32_t buttons;   /* one bit per button */
             int32_t dx, dy;
 
             if (Ctl.Interface[0].LayoutAuto)
@@ -295,8 +401,8 @@ void TIM3_IRQHandler(void)
                 buttons = (Ctl.Interface[0].BtnValid &&
                            ((uint32_t)Ctl.Interface[0].BtnBitOff + Ctl.Interface[0].BtnBitCount)
                                <= ((uint32_t)len * 8u))
-                          ? (hid_bits(s_hid_buf, Ctl.Interface[0].BtnBitOff,
-                                      Ctl.Interface[0].BtnBitCount, 0) != 0)
+                          ? (uint32_t)hid_bits(s_hid_buf, Ctl.Interface[0].BtnBitOff,
+                                               Ctl.Interface[0].BtnBitCount, 0)
                           : 0;
                 dx = ((uint32_t)Ctl.Interface[0].XBitOff + Ctl.Interface[0].XBitSize)
                            <= ((uint32_t)len * 8u)
@@ -348,26 +454,22 @@ void TIM3_IRQHandler(void)
             }
 #endif
 
-            if (buttons == 0) g_click_armed = 1;
-            if (g_click_armed)
+            /* A button counts when it goes from released to pressed; a held or
+               stuck one does not hide the others (click.h). */
+            if (g_click_reset_req)
             {
-                if (buttons)
-                {
-                    if (!g_button_state)
-                        CLICK_OUT_HIGH();
-                    g_button_state = 1;
-                }
-                else
-                {
-                    if (g_button_state)
-                        CLICK_OUT_LOW();
-                    g_button_state = 0;
-                }
+                g_click_reset_req = 0;
+                click_reset(&g_click, g_btn_mask);
             }
-            else if (g_button_state)
+            uint8_t det_flags = Ctl.Interface[0].LayoutAuto ? 0 : DETAIL_F_GUESSED;
             {
-                CLICK_OUT_LOW();
-                g_button_state = 0;
+                uint8_t lvl = click_update(&g_click, buttons);
+                if (lvl != g_button_state)
+                {
+                    if (lvl) CLICK_OUT_HIGH(); else CLICK_OUT_LOW();
+                    g_button_state = lvl;
+                    if (lvl) det_flags |= DETAIL_F_CLICK;
+                }
             }
 
 #if HID_CDC_DIAG
@@ -393,8 +495,14 @@ void TIM3_IRQHandler(void)
                     TIM2->CNT = 0;
                     TIM2->SWEVGR |= TIM_UG;
                     TIM2->CTLR1 |= TIM_CEN;
+                    det_flags |= DETAIL_F_MOTION;
                 }
             }
+
+#if DETAIL_UART
+            /* After both edges: the packet costs about 1 us and never delays them. */
+            Detail_Send(dx, dy, buttons, det_flags);
+#endif
         }
         else if (frame_ok && Ctl.Interface[0].Type == DEC_KEY)
         {
@@ -454,11 +562,7 @@ void TIM3_IRQHandler(void)
 
 
         if (s == (USB_PID_STALL | ERR_USB_TRANSFER))
-        {
-            USBHSH_ClearEndpStall(Dev.bEp0MaxPks,
-                                  Ctl.Interface[0].InEndpAddr[0] | 0x80);
-            Ctl.Interface[0].InEndpTog[0] = 0;
-        }
+            g_stall_pending = 1;     /* cleared by the main loop (Stall_Repair) */
     }
 
     GPIOA->BCR = PIN_DEBUG;
@@ -535,6 +639,8 @@ static uint8_t Enumerate_Device(void)
     /* Start from a clean interface table: a previous failed attempt may have
        filled part of it. The ISR is idle here (Ctl.InterfaceNum == 0). */
     memset(&Ctl, 0, sizeof(Ctl));
+    g_stall_pending = 0;   /* a STALL of the previous device is not this one's */
+    g_det_print     = 0;
 
 RETRY:
     Delay_Ms(100);
@@ -611,10 +717,10 @@ RETRY:
        fallback. The keyboard always uses the boot layout. */
     if (Ctl.Interface[0].Type == DEC_MOUSE)
     {
-        static uint8_t rdesc_buf[256];
+        static uint8_t rdesc_buf[HID_RDESC_MAX];
         uint16_t want = (Ctl.Interface[0].ReportDescLen
-                         && Ctl.Interface[0].ReportDescLen <= 256)
-                        ? Ctl.Interface[0].ReportDescLen : 256;
+                         && Ctl.Interface[0].ReportDescLen <= HID_RDESC_MAX)
+                        ? Ctl.Interface[0].ReportDescLen : HID_RDESC_MAX;
         hid_mouse_layout_t layout;
         uint8_t rdesc_ok = 0;
 
@@ -665,12 +771,14 @@ RETRY:
                live format detection cannot undo (byte0 == 0). The empirical
                report layout is kept and live detection refines the Report ID
                from the actual frames. */
-            printf("[hid] warn: descriptor parse failed, "
-                   "using empirical report layout (rdesc_len=%u)\r\n",
+            printf("\r\n[hid] !!! WARNING: GUESSED LAYOUT !!!\r\n"
+                   "[hid] descriptor parse failed (rdesc_len=%u): buttons/X/Y are read\r\n"
+                   "[hid] from fixed 8-bit offsets. On a 16-bit mouse motion is WRONG.\r\n"
+                   "[hid] Do not trust motion results from this mouse.\r\n\r\n",
                    (unsigned)Ctl.Interface[0].ReportDescLen);
 #if HID_CDC_DIAG
             printf("[rdesc] ");
-            for (i = 0; i < len && i < 256; i++)
+            for (i = 0; i < len && i < HID_RDESC_MAX; i++)
                 printf("%02X ", rdesc_buf[i]);
             printf("\r\n");
 #endif
@@ -680,6 +788,12 @@ RETRY:
     /* Interface goes live only now: the whole enumeration (EP0 control
        transfers) has finished, so the 8 kHz ISR starts polling the IN
        endpoint from a clean state on both first boot and re-enumeration. */
+    g_click_reset_req = 1;   /* buttons held now count only after a release */
+    /* How long the poll ISR may wait for an IN, by bus speed (C2). Set before
+       the interface goes live, so the first poll already uses it. */
+    USBHSH_IsrWaitUs = (Dev.bSpeed == USB_HIGH_SPEED) ? DEF_ISR_WAIT_US_HS
+                     : (Dev.bSpeed == USB_FULL_SPEED) ? DEF_ISR_WAIT_US_FS
+                     : DEF_ISR_WAIT_US_LS;
     Ctl.InterfaceNum = 1;
 
     Dev.bStatus = ROOT_DEV_SUCCESS;
@@ -746,6 +860,197 @@ static uint8_t Port_Attached(void)
 }
 
 /******************************************************************************/
+/* Poll timing: SOF lock + bInterval
+ *
+ * TIM3 and the USB PHY run from the same crystal, so once TIM3 is aligned to a
+ * SOF it stays aligned. Without this the distance between the two was drawn at
+ * every boot, and moved the average latency of SOF-synchronous mice by up to
+ * 125 us between sessions.
+ *
+ * The SOF flag in host mode is not covered by the WCH examples. So it is
+ * checked, not trusted: three equal distances of 125 us or 1 ms, or the
+ * firmware says so in the log and keeps the free-running poll. */
+#define SOF_WAIT_US      1500u    /* a frame is 1000 us */
+#define PHASE_CHECK_TICKS 8000u   /* 1 s */
+
+static void TIM4_Clock_Init(void)     /* free-running 1 us clock */
+{
+    TIM_TimeBaseInitTypeDef t = {0};
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM4, ENABLE);
+    t.TIM_Period = 0xFFFF;
+    t.TIM_Prescaler = (SystemCoreClock / 1000000) - 1;
+    t.TIM_ClockDivision = TIM_CKD_DIV1;
+    t.TIM_CounterMode = TIM_CounterMode_Up;
+    TIM_TimeBaseInit(TIM4, &t);
+    TIM_Cmd(TIM4, ENABLE);
+}
+
+/* Wait for the next SOF. 1 = seen, 0 = timed out. */
+static uint8_t Sof_Wait(void)
+{
+    uint16_t start = (uint16_t)TIM4->CNT;
+    USBHSH->INT_FG = USBHS_UIF_HST_SOF;                 /* write 1 to clear */
+    while ((USBHSH->INT_FG & USBHS_UIF_HST_SOF) == 0)
+        if ((uint16_t)((uint16_t)TIM4->CNT - start) > SOF_WAIT_US) return 0;
+    return 1;
+}
+
+/* Interrupts off for up to ~5 ms: call it only when nothing is being measured
+   (after enumeration), never on the 8 kHz path. */
+static void Poll_Sync(void)
+{
+    uint8_t  kind = SOF_KIND_NONE, ok;
+    uint16_t t0, d[3] = {0};
+
+    g_locked = 0;
+    __disable_irq();
+    ok = Sof_Wait();
+    t0 = (uint16_t)TIM4->CNT;
+    for (uint8_t i = 0; ok && i < 3; i++)
+    {
+        ok = Sof_Wait();
+        uint16_t t = (uint16_t)TIM4->CNT;
+        d[i] = (uint16_t)(t - t0);
+        t0 = t;
+        if (i == 0) kind = poll_sof_kind(d[0]);
+        if (kind == SOF_KIND_NONE || poll_sof_kind(d[i]) != kind) ok = 0;
+    }
+
+    /* The measured SOF rate is the bus speed; the port register is the
+       fallback when there is no SOF to measure. */
+    uint8_t hs = ok ? (kind == SOF_KIND_MICROFRAME)
+                    : (USBHSH_CheckRootHubPortSpeed() == USB_HIGH_SPEED);
+    uint16_t period = poll_period_mode(POLL_LIKE_PC, hs, Ctl.Interface[0].InEndpInterval[0]);
+
+    if (ok && Sof_Wait())
+    {
+        TIM3->SWEVGR = TIM_UG;                          /* also restarts the prescaler */
+        TIM3->CNT = poll_cnt_at_sof();
+        TIM_ClearITPendingBit(TIM3, TIM_IT_Update);
+        g_locked = 1;
+    }
+    poll_sched_reset(&g_sched, period);
+    __enable_irq();
+
+    if (g_locked)
+        printf("[poll] locked to SOF (%s, %uus), ", hs ? "HS" : "FS/LS", d[0]);
+    else
+        printf("[poll] warn: SOF not usable (%u %u %u), free-running phase, ",
+               d[0], d[1], d[2]);
+    printf("mode=%s bInterval=%u -> every %lu us\r\n",
+           POLL_LIKE_PC ? "bInterval" : "8k",
+           Ctl.Interface[0].InEndpInterval[0],
+           (unsigned long)period * POLL_TICK_US);
+}
+
+/* Once a second: is TIM3 still where the lock left it? Runs in the main loop
+   with interrupts on; the SOF falls outside the poll ISR, so reading it here
+   costs the measurement nothing. Three bad reads in a row mark the lock as
+   lost. It is NOT re-locked here: Poll_Sync turns interrupts off for up to
+   ~6 ms, and a measurement may be running (a click in that window would come
+   out ~6 ms late). Re-plugging the mouse re-enumerates and locks again. */
+static void Poll_Check(void)
+{
+    static uint32_t last = 0;
+    static uint8_t  bad  = 0;
+
+    if (!g_locked || Ctl.InterfaceNum == 0) { bad = 0; last = g_ticks; return; }
+    if ((uint32_t)(g_ticks - last) < PHASE_CHECK_TICKS) return;
+    last = g_ticks;
+
+    if (!Sof_Wait()) { bad++; }
+    else
+    {
+        int16_t e = poll_phase_err((uint16_t)TIM3->CNT);
+        if (e < -3 || e > 3) bad++; else bad = 0;
+    }
+    if (bad >= 3)
+    {
+        bad = 0;
+        g_locked = 0;
+        printf("[poll] warn: phase lost, free-running now; re-plug the mouse to lock again\r\n");
+    }
+}
+
+/******************************************************************************/
+/* Main loop pace: 10 ms counted on g_ticks (TIM3, 8 per ms), not on SysTick.
+   Delay_Ms is left to the enumeration, when the ISR does not transfer. A late
+   loop (enumeration, Poll_Sync) starts a fresh period instead of catching up. */
+#define LOOP_TICKS  80u
+
+static void Loop_Wait(void)
+{
+    static uint32_t next = 0;
+    uint32_t now = g_ticks;
+
+    if ((uint32_t)(now - next) < 0x80000000u && (uint32_t)(now - next) > LOOP_TICKS)
+        next = now;                 /* far behind: do not run a burst of loops */
+    next += LOOP_TICKS;
+    while ((int32_t)(g_ticks - next) < 0)
+        ;
+}
+
+/******************************************************************************/
+/* ISR hand-offs (C3), run from the main loop with interrupts on. */
+static void Stall_Repair(void)
+{
+    if (!g_stall_pending) return;
+    if (Ctl.InterfaceNum)
+    {
+        uint8_t s = USBHSH_ClearEndpStall(Dev.bEp0MaxPks,
+                                          Ctl.Interface[0].InEndpAddr[0] | 0x80);
+        Ctl.Interface[0].InEndpTog[0] = 0;
+        printf("[usb] IN endpoint STALL, clear %s (0x%02x)\r\n",
+               s == ERR_SUCCESS ? "ok" : "failed", s);
+    }
+    g_stall_pending = 0;            /* the ISR polls again */
+}
+
+static void Det_Announce(void)
+{
+    uint8_t id = g_det_print;
+    if (!id) return;
+    g_det_print = 0;
+    printf("[hid] live: report_id=%u, empirical layout (guessed: X/Y may be wrong)\r\n", id);
+}
+
+/******************************************************************************/
+/* Commands from the PC over the CDC, one per line. */
+static void Cmd_Handle(const char *line)
+{
+    uint32_t m;
+
+    if (click_parse_cmd(line, &m))
+    {
+        g_btn_mask = m;
+        g_click_reset_req = 1;      /* the ISR applies it at the next report */
+        if (m == CLICK_ANY)
+            printf("[btn] measuring any button (released -> pressed)\r\n");
+        else
+            printf("[btn] measuring button %u only\r\n", (unsigned)(__builtin_ctz(m) + 1));
+    }
+    else
+        printf("[cmd] unknown: %s (try: BTN any, BTN 1..8)\r\n", line);
+}
+
+static void Cmd_Poll(void)
+{
+    static char    line[24];
+    static uint8_t n = 0;
+    int ch;
+
+    while ((ch = CDC_ReadByte()) >= 0)
+    {
+        if (ch == '\r' || ch == '\n')
+        {
+            if (n) { line[n] = '\0'; Cmd_Handle(line); n = 0; }
+        }
+        else if (n < sizeof line - 1)
+            line[n++] = (char)ch;
+    }
+}
+
+/******************************************************************************/
 /* Main */
 int main(void)
 {
@@ -763,8 +1068,15 @@ int main(void)
     USBFS_RCC_Init();
     USBFS_Device_Init(ENABLE);
 
-    printf("CH32V307 USB HID 8kHz Latency (CDC debug)\r\n");
-    printf("Clk: %lu MHz\r\n", (unsigned long)(SystemCoreClock / 1000000));
+    printf("%s\r\n", FW_VERSION);
+    printf("Clk: %lu MHz, poll mode: %s\r\n",
+           (unsigned long)(SystemCoreClock / 1000000), POLL_MODE_NAME);
+    printf("Period and SOF lock: see the [poll] line after enumeration\r\n");
+#if DETAIL_UART
+    Detail_Uart_Init();
+    printf("Detail: USART3 TX on PB10 at %lu bps, one packet per mouse report\r\n",
+           (unsigned long)DETAIL_BAUD);
+#endif
 
     uint8_t  need_enum   = 0;
     uint16_t retry_ticks = 0;
@@ -800,9 +1112,11 @@ int main(void)
     }
 
     TIM2_Motion_Init(MOTION_PULSE_US);
+    TIM4_Clock_Init();
     TIM3_Init_8KHz();
+    if (s == ERR_SUCCESS) Poll_Sync();
 
-    printf("Running @ 8kHz\r\n");
+    printf("Running\r\n");
 
     while (1)
     {
@@ -820,9 +1134,10 @@ int main(void)
             g_diag_burst = 0;
             g_diag_dirty = 1;
 #endif
-g_button_state = 0;
-                g_click_armed = 0;
-                CLICK_OUT_LOW();
+            g_button_state = 0;
+            g_click_armed = 0;
+            g_click_reset_req = 1;
+            CLICK_OUT_LOW();
 
             /* Stop motion timer and force its output LOW (idle) */
             TIM2->CTLR1 &= ~TIM_CEN;
@@ -851,6 +1166,7 @@ g_button_state = 0;
                 g_det_saw_zero = 0; g_det_probe = 0; g_det_n = 0;
                 printf("Reconnected: %s\r\n",
                        Ctl.Interface[0].Type == DEC_MOUSE ? "Mouse" : "KB");
+                Poll_Sync();
             }
             else
             {
@@ -861,8 +1177,12 @@ g_button_state = 0;
         if (retry_ticks) retry_ticks--;
 
         LED_Status_Update();
+        Poll_Check();
+        Cmd_Poll();
+        Stall_Repair();
+        Det_Announce();
 
-        Delay_Ms(10);
+        Loop_Wait();
         CDC_Flush();
 
 #if HID_CDC_DIAG

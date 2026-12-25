@@ -7,12 +7,12 @@
   <!-- Descrição e Open Graph ficam em inglês e estáticos de propósito: quem
        compartilha é o crawler, sem JS — não dá para versionar por idioma. -->
   <title data-i18n="meta.title">Gamer Peripheral Latency Meter</title>
-  <meta name="description" content="Measure mouse and keyboard latency on your own bench: a CH32V307 USB-HID translator, an RP2350 PIO timestamper and a zero-dependency WebSerial app with 10 languages." />
+  <meta name="description" content="Measure mouse and keyboard latency on your own bench: a CH32V307 USB-HID translator, an RP2350 or RP2040 (Pico 2 / Pico) PIO timestamper and a zero-dependency WebSerial app with 10 languages." />
   <meta name="color-scheme" content="dark light" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Gamer Peripheral Latency Meter" />
   <meta property="og:title" content="Gamer Peripheral Latency Meter" />
-  <meta property="og:description" content="Bench-measure peripheral latency: CH32V307 USB-HID translator + RP2350 PIO timestamps, 13.3 ns resolution, reports in txt/md/csv/json." />
+  <meta property="og:description" content="Bench-measure peripheral latency: CH32V307 USB-HID translator + RP2350 or RP2040 PIO timestamps, 13–16 ns resolution, reports in txt/md/csv/json." />
   <meta property="og:url" content="https://mrstuani.github.io/gamer-latency-meter/" />
   <meta name="twitter:card" content="summary" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1117'/%3E%3Cpath d='M7 21h3V11H7zM13 21h3V7h-3zM19 21h3v-6h-3z' fill='%2339d0a0'/%3E%3C/svg%3E" />
@@ -28,7 +28,7 @@
       <div class="head-text">
         <h1 data-i18n="header.title">Gamer Peripheral Latency Meter</h1>
         <p class="sub">
-          <span data-i18n="header.sub">RP2350 · PIO timestamp · WebSerial · </span>
+          <span data-i18n="header.sub">RP2350 / RP2040 · PIO timestamp · WebSerial · </span>
           <span id="conn-hint" data-i18n="header.hint">offline: open via file:// or GitHub Pages</span>
         </p>
       </div>
@@ -57,11 +57,11 @@
 
     <!-- ===================== ligação / pinagem ===================== -->
     <section class="card" id="sec-wiring">
-      <h2 data-i18n="wiring.title">Wiring (Pico 2 pinout)</h2>
+      <h2 data-i18n="wiring.title">Wiring (Pico 2 / Pico pinout)</h2>
       <div class="wiring">
         <div class="pinout-figure">
           <svg id="pin-svg" viewBox="0 0 720 470" role="img" data-i18n-attr="aria-label:wiring.svgAria;title:wiring.svgTitle">
-          <title data-i18n="wiring.svgTitle">Pico 2 pinout — T0, T1_CLICK, T1_MOTION and GND</title>
+          <title data-i18n="wiring.svgTitle">Pico 2 / Pico pinout — T0, T1_CLICK, T1_MOTION and GND</title>
           <!-- placa -->
           <rect x="150" y="44" width="500" height="348" rx="16" fill="#151a26" stroke="#2b3650" stroke-width="2"/>
 
@@ -78,13 +78,13 @@
 
           <!-- chip -->
           <rect x="318" y="196" width="190" height="84" rx="8" fill="#0d1117" stroke="#2b3650" stroke-width="1.5"/>
-          <text x="413" y="230" text-anchor="middle" fill="#eaf1fb" font-size="19" font-weight="700">RP2350</text>
+          <text x="413" y="230" text-anchor="middle" fill="#eaf1fb" font-size="15" font-weight="700">RP2350 / RP2040</text>
           <text x="492" y="223" text-anchor="middle" fill="#9aa9c2" font-size="11">A</text>
-          <text x="413" y="252" text-anchor="middle" fill="#8fa3c0" font-size="9">dual arm Cortex-M33</text>
+          <text x="413" y="252" text-anchor="middle" fill="#8fa3c0" font-size="9">Cortex-M33 / Cortex-M0+</text>
 
           <!-- logo -->
           <rect x="358" y="330" width="110" height="26" rx="13" fill="none" stroke="#2b3650"/>
-          <text x="413" y="347" text-anchor="middle" fill="#9aa9c2" font-size="12" font-weight="600">Pico 2</text>
+          <text x="413" y="347" text-anchor="middle" fill="#9aa9c2" font-size="12" font-weight="600">Pico 2 / Pico</text>
           <text x="413" y="368" text-anchor="middle" fill="#7c8aa5" font-size="8.5">Raspberry Pi</text>
 
           <!-- cristal (lado direito, junto ao pino 34) -->
@@ -199,7 +199,7 @@
           <li data-i18n-html="pin.step2"><b>T1_CLICK</b> (CH32V307 click output) &rarr; <code>GP3</code> = pin <b>5</b>&nbsp; <span class="sw clk">■</span></li>
           <li data-i18n-html="pin.step3"><b>T1_MOTION</b> (CH32V307 motion output) &rarr; <code>GP4</code> = pin <b>6</b>&nbsp; <span class="sw mot">■</span></li>
           <li data-i18n-html="pin.step4"><b>GND</b> common between the boards &rarr; pin <b>3</b> (near GP2) or <b>8</b> (near GP3/GP4).</li>
-          <li data-i18n-html="pin.step5"><b>USB</b> &rarr; the Pico 2&rsquo;s own USB port (WebSerial/CDC).</li>
+          <li data-i18n-html="pin.step5"><b>USB</b> &rarr; the Pico&rsquo;s own USB port (WebSerial/CDC).</li>
           <li data-i18n-html="pin.step6"><b>LED GP25</b> (on-board): blinks every 500&nbsp;ms while the firmware is alive.</li>
           <li class="warn-li" data-i18n-html="pin.step7">Signals are 3.3&nbsp;V &mdash; <b>do NOT apply 5&nbsp;V</b> to the pins.</li>
         </ol>
@@ -216,6 +216,7 @@
             <option value="fita" data-i18n="cfg.preset.fita">Conductive tape</option>
             <option value="optical" data-i18n="cfg.preset.optical">Optical switch</option>
             <option value="gx" data-i18n="cfg.preset.gx">GX click</option>
+            <option value="key" data-i18n="cfg.preset.key">Key / button hold</option>
           </select>
         </label>
         <label><span data-i18n="cfg.t0pull.label">T0 pull / physical</span>
@@ -235,7 +236,19 @@
           <select id="cfg-mode">
             <option value="c" selected data-i18n="cfg.mode.c">Click (T1_CLICK)</option>
             <option value="m" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
+            <option value="h" data-i18n="cfg.mode.h">Hold duration (T0 + T1_CLICK, both edges)</option>
           </select>
+        </label>
+        <label id="cfg-metric-wrap" class="hidden"><span data-i18n="cfg.metric.label">Metric shown</span>
+          <select id="cfg-metric">
+            <option value="hold_t1" selected data-i18n="metric.hold_t1">Reported hold (T1)</option>
+            <option value="hold_t0" data-i18n="metric.hold_t0">Physical hold (T0)</option>
+            <option value="press" data-i18n="metric.press">Press latency</option>
+            <option value="release" data-i18n="metric.release">Release latency</option>
+          </select>
+        </label>
+        <label id="cfg-holdmax-wrap" class="hidden"><span data-i18n="cfg.holdmax.label">Longest hold (ms)</span>
+          <input id="cfg-holdmax" type="number" min="10" max="4000" step="100" value="2000" />
         </label>
         <label><span data-i18n="cfg.holdoff.label">Holdoff (ms)</span>
           <input id="cfg-holdoff" type="number" min="0" max="1000" step="10" value="200" />
@@ -249,6 +262,9 @@
         <label><span data-i18n="cfg.quiet.label">T1 quiet before T0 (ms)</span>
           <input id="cfg-quiet" type="number" min="0" max="1000" step="1" value="5" />
         </label>
+        <label><span data-i18n="cfg.target.label">Stop after N samples (0 = no limit)</span>
+          <input id="cfg-target" type="number" min="0" max="100000" step="100" value="0" />
+        </label>
       </div>
       <div class="row">
         <button id="btn-apply" disabled data-i18n="cfg.apply">Apply config</button>
@@ -256,10 +272,12 @@
         <button id="btn-stop" disabled>■ STOP</button>
         <button id="btn-stat" disabled>STAT</button>
         <button id="btn-reset" disabled>RESET</button>
+        <button id="btn-selftest" disabled data-i18n="selftest.btn" data-i18n-attr="title:selftest.title">Self-test</button>
       </div>
       <div id="cfg-note" class="note" data-i18n="cfg.noteDefault">Free combinations: any T0 pull × edge × axis.
         A warning will appear here when the combination is unusual.</div>
       <div id="cfg-preset-note" class="note hidden"></div>
+      <div id="hold-note" class="note hidden" data-i18n="hold.note">Hold mode: one sample per press and release. The holdoff debounces T0 on both edges (5–10 ms for a key). T1 is the CH32 click output: high while a mouse button or any key is held, so the hold is "any key", and in a chord it lasts until the last key is released.</div>
     </section>
 
     <!-- ===================== estatísticas ===================== -->
@@ -277,21 +295,57 @@
         <div class="stat"><span class="k" data-i18n="stat.elapsed">elapsed time</span><span class="v" id="st-elapsed">0 s</span></div>
         <div class="stat"><span class="k" data-i18n="stat.seq">total sequence</span><span class="v" id="st-seq">0</span></div>
         <div class="stat"><span class="k" data-i18n="stat.timouts">timeouts / drops</span><span class="v" id="st-timouts">0 / 0</span></div>
+        <div class="stat"><span class="k" data-i18n="stat.devLoss">bounce / meter losses</span><span class="v" id="st-devloss">0 / 0</span></div>
+        <div class="stat"><span class="k" data-i18n="stat.detail">report detail ok / lost</span><span class="v" id="st-detail">—</span></div>
       </div>
+      <div id="flt-wrap">
+      <div class="grid">
+        <label><span data-i18n="flt.min">Motion filter: min |d| (counts)</span>
+          <input id="flt-min" type="number" min="0" max="32767" step="1" value="" />
+        </label>
+        <label><span data-i18n="flt.max">Motion filter: max |d| (counts)</span>
+          <input id="flt-max" type="number" min="0" max="32767" step="1" value="" />
+        </label>
+      </div>
+      <p class="note" data-i18n="flt.hint">Needs the CH32 detail wire (PB10 → GP5). Only motion samples with report detail and max(|dx|, |dy|) in the range enter the statistics, the charts and the reports. Empty = no limit.</p>
+      </div>
+      <p id="data-warn" class="warn hidden" role="alert"></p>
     </section>
 
     <!-- ===================== sessões ===================== -->
     <section class="card">
       <h2 data-i18n="sess.title">Sessions</h2>
-      <p class="note" data-i18n="sess.hint">Each START keeps the previous measurement here (only while this page is open). Rename them and compare two below.</p>
+      <p class="note" data-i18n="sess.hint">Each START keeps the previous measurement here. Rename them, describe what was measured, compare two below, and export or import them as JSON.</p>
       <div class="table-wrap">
         <table class="sess-table">
           <thead><tr>
-            <th data-i18n="sess.col.name">name</th><th data-i18n="sess.col.start">start</th>
+            <th data-i18n="sess.col.name">name</th><th data-i18n="sess.col.mouse">mouse</th><th data-i18n="sess.col.start">start</th>
             <th data-i18n="sess.col.axis">axis</th><th data-i18n="sess.col.n">samples</th><th>p50</th>
           </tr></thead>
           <tbody id="sess-rows"></tbody>
         </table>
+      </div>
+      <div class="row">
+        <label class="inline"><span data-i18n="sess.io">Session</span> <select id="io-sess"></select></label>
+        <button id="btn-sess-export" data-i18n="sess.export">Export session (JSON)</button>
+        <button id="btn-sess-delete" data-i18n="sess.delete">Delete session</button>
+        <button id="btn-sess-export-all" data-i18n="sess.exportAll">Export all (JSON)</button>
+        <button id="btn-sess-import" data-i18n="sess.import">Import JSON</button>
+        <input id="sess-import" type="file" accept=".json,application/json" class="hidden" />
+        <button id="btn-sess-forget" data-i18n="sess.forget">Delete all saved</button>
+      </div>
+      <p id="sess-store" class="note"></p>
+      <h3 data-i18n="what.title">What was measured</h3>
+      <p class="note" data-i18n="what.hint">Optional. Goes into every report and export. Edits the session chosen here; a new session copies these fields.</p>
+      <div class="grid" id="meta-form">
+        <label><span data-i18n="what.sess">Session</span> <select id="meta-sess"></select></label>
+        <label><span data-i18n="what.mouse">Mouse</span> <input id="meta-mouse" class="meta-field" data-key="mouse" maxlength="200" /></label>
+        <label><span data-i18n="what.mouseFirmware">Mouse firmware</span> <input id="meta-mouse_firmware" class="meta-field" data-key="mouse_firmware" maxlength="200" /></label>
+        <label><span data-i18n="what.polling">Polling rate</span> <input id="meta-polling" class="meta-field" data-key="polling" maxlength="200" /></label>
+        <label><span data-i18n="what.switchMode">Switch mode</span> <input id="meta-switch_mode" class="meta-field" data-key="switch_mode" maxlength="200" /></label>
+        <label><span data-i18n="what.t0Source">T0 taken from</span> <input id="meta-t0_source" class="meta-field" data-key="t0_source" maxlength="200" /></label>
+        <label><span data-i18n="what.translator">Translator firmware / mode</span> <input id="meta-translator" class="meta-field" data-key="translator" maxlength="200" /></label>
+        <label><span data-i18n="what.note">Note</span> <input id="meta-note" class="meta-field" data-key="note" maxlength="200" /></label>
       </div>
       <div class="grid">
         <label>A <select id="cmp-a"></select></label>
@@ -300,15 +354,29 @@
           <select id="cmp-axis">
             <option value="click" selected data-i18n="cfg.mode.c">Click (T1_CLICK)</option>
             <option value="motion" data-i18n="cfg.mode.m">Motion (T1_MOTION)</option>
+            <option value="hold_t1" data-i18n="metric.hold_t1">Reported hold (T1)</option>
+            <option value="hold_t0" data-i18n="metric.hold_t0">Physical hold (T0)</option>
+            <option value="press" data-i18n="metric.press">Press latency</option>
+            <option value="release" data-i18n="metric.release">Release latency</option>
           </select>
         </label>
+        <label><span data-i18n="cmp.floor">Floor (µs, from an A vs A comparison)</span>
+          <input id="cmp-floor" type="number" min="0" step="0.1" value="0" />
+        </label>
       </div>
+      <div class="row">
+        <label class="check"><input id="cmp-group" type="checkbox" checked /> <span data-i18n="cmp.group">Join sessions of the same mouse and setup (What was measured + configuration)</span></label>
+        <button id="btn-floor" data-i18n="cmp.useFloor">Use |B − A| as floor</button>
+      </div>
+      <p class="note" data-i18n="cmp.floorHint">Measure the same mouse twice (re-plug it in between), compare the two and use the difference as the floor: smaller differences count as a tie.</p>
       <div class="table-wrap">
         <table class="sess-table cmp-table">
           <thead><tr><th></th><th>A</th><th>B</th><th>B − A</th></tr></thead>
           <tbody id="cmp-rows"></tbody>
         </table>
       </div>
+      <p id="cmp-verdict" class="note"></p>
+      <p id="cmp-warn" class="warn hidden" role="alert"></p>
     </section>
 
     <!-- ===================== gráfico ===================== -->
@@ -360,6 +428,7 @@
 
   <script src="i18n.js"></script>
   <script src="report.js"></script>
+  <script src="compare.js"></script>
   <script src="session.js"></script>
   <script src="serial.js"></script>
   <script src="parser.js"></script>

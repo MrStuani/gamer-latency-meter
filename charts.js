@@ -6,19 +6,52 @@
 const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /* ============================ gráficos ============================ */
+/* O gráfico desenha no máximo PLOT_MAX pontos; a estatística usa todas as
+   amostras. Acima disso, cada grupo de amostras vira o seu mínimo e o seu
+   máximo, na ordem em que vieram: os picos continuam visíveis. */
+const PLOT_MAX = 2000, MA_WINDOW = 64;
+
+function plotPoints(arr) {
+  const n = arr.length, pts = [];
+  const k = Math.max(1, Math.ceil(n / (PLOT_MAX / 2)));
+  if (k === 1) { for (let i = 0; i < n; i++) pts.push([i, arr[i].lat]); return pts; }
+  for (let i = 0; i < n; i += k) {
+    let lo = i, hi = i;
+    const end = Math.min(n, i + k);
+    for (let j = i + 1; j < end; j++) {
+      if (arr[j].lat < arr[lo].lat) lo = j;
+      if (arr[j].lat > arr[hi].lat) hi = j;
+    }
+    if (lo === hi) pts.push([lo, arr[lo].lat]);
+    else for (const j of lo < hi ? [lo, hi] : [hi, lo]) pts.push([j, arr[j].lat]);
+  }
+  return pts;
+}
+
+/* Média móvel das últimas MA_WINDOW + 1 amostras, em O(n), com até PLOT_MAX pontos. */
+function movingAvg(arr) {
+  const n = arr.length, step = Math.max(1, Math.ceil(n / PLOT_MAX)), out = [];
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += arr[i].lat;
+    if (i > MA_WINDOW) sum -= arr[i - MA_WINDOW - 1].lat;
+    if (i % step === 0 || i === n - 1) out.push([i, sum / Math.min(i + 1, MA_WINDOW + 1)]);
+  }
+  return out;
+}
+
 function drawScatter() {
   const cvs = $("chart-main");
   const ctx = cvs.getContext("2d");
   const W = cvs.width, H = cvs.height;
   ctx.clearRect(0, 0, W, H);
 
-  const arr = DATA[currentMode()];
+  const arr = viewSamples(DATA, currentMode());
   const n = arr.length;
   if (!n) return;
 
-  const use = arr.slice(-MAX_SAMPLES);
   let min = Infinity, max = -Infinity;
-  for (const s of use) { if (s.lat < min) min = s.lat; if (s.lat > max) max = s.lat; }
+  for (let i = 0; i < n; i++) { const v = arr[i].lat; if (v < min) min = v; if (v > max) max = v; }
   const span = (max - min) || 1;
   const padT = 8, padB = 22, padL = 48;
 
@@ -37,14 +70,14 @@ function drawScatter() {
     ctx.fillText(Report.num(v / u.div, digits) + " " + u.label, 2, y + 3);
   }
 
-  const xFor = (i) => padL + (i / Math.max(1, use.length - 1)) * (W - padL - 6);
+  const xFor = (i) => padL + (i / Math.max(1, n - 1)) * (W - padL - 6);
   const yFor = (v) => padT + (1 - (v - min) / span) * (H - padT - padB);
 
   ctx.fillStyle = cssVar("--acc");
   ctx.beginPath();
-  for (let i = 0; i < use.length; i++) {
-    ctx.moveTo(xFor(i) + 1, yFor(use[i].lat));
-    ctx.arc(xFor(i), yFor(use[i].lat), 1.6, 0, 6.2832);
+  for (const [i, v] of plotPoints(arr)) {
+    ctx.moveTo(xFor(i) + 1, yFor(v));
+    ctx.arc(xFor(i), yFor(v), 1.6, 0, 6.2832);
   }
   ctx.fill();
 
@@ -52,13 +85,7 @@ function drawScatter() {
   ctx.strokeStyle = cssVar("--acc2");
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  const WINDOW = 64;
-  for (let i = 0; i < use.length; i++) {
-    let s = 0, c = 0;
-    for (let j = Math.max(0, i - WINDOW); j <= i; j++) { s += use[j].lat; c++; }
-    const mx = xFor(i), my = yFor(s / c);
-    i === 0 ? ctx.moveTo(mx, my) : ctx.lineTo(mx, my);
-  }
+  movingAvg(arr).forEach(([i, v], k) => (k === 0 ? ctx.moveTo(xFor(i), yFor(v)) : ctx.lineTo(xFor(i), yFor(v))));
   ctx.stroke();
 }
 
@@ -68,7 +95,7 @@ function drawHistogram() {
   const W = cvs.width, H = cvs.height;
   ctx.clearRect(0, 0, W, H);
 
-  const arr = DATA[currentMode()].slice(-256);
+  const arr = viewSamples(DATA, currentMode()).slice(-256);
   const n = arr.length;
   if (!n) return;
   let min = Infinity, max = -Infinity;

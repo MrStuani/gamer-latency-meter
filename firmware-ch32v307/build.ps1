@@ -2,6 +2,10 @@
 # Usage: .\build.ps1                       (compile)
 #        .\build.ps1 clean                 (clean build artifacts)
 #        .\build.ps1 -Toolchain "<path>"   (toolchain folder, see below)
+#        .\build.ps1 -Poll8k              (every HS device at 8 kHz; output *-8k.hex)
+#        .\build.ps1 -Stock                (compile check with a stock RISC-V GCC,
+#                                           e.g. the xPack 8.3.0-2.3; not for flashing,
+#                                           see src/wch_irq.h)
 #
 # Toolchain: the WCH GCC that ships with MounRiver Studio (riscv-none-embed-gcc 8;
 # a stock RISC-V GCC does not know the "WCH-Interrupt-fast" attribute). Give its
@@ -10,7 +14,9 @@
 
 param(
     [Parameter(Position = 0)][string]$Action = "build",
-    [string]$Toolchain = $env:WCH_TOOLCHAIN
+    [string]$Toolchain = $env:WCH_TOOLCHAIN,
+    [switch]$Stock,
+    [switch]$Poll8k
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +47,8 @@ $TARGET = "ch32v307-usbhid-latency"
 
 # Flags
 $DEFS   = "-DCH32V30x_D8C -DCDC_PRINT"
+if ($Poll8k) { $DEFS += " -DPOLL_LIKE_PC=0"; $TARGET += "-8k" }
+if ($Stock)  { $DEFS += " -DSTOCK_GCC"; $TARGET += "-stock" }
 $MCU    = "-march=rv32imac -mabi=ilp32 -msmall-data-limit=8 -msave-restore"
 $OPT    = "-O2 -g"
 
@@ -53,7 +61,7 @@ $INCLUDES = @(
     "-IEVT_Support/Peripheral/inc"
 ) -join " "
 
-$CFLAGS = "$MCU $DEFS $INCLUDES $OPT -Wall -Wno-unused-variable -Wno-unused-function -fdata-sections -ffunction-sections"
+$CFLAGS = "$MCU $DEFS $INCLUDES $OPT -Wall -Wno-unused-variable -Wno-unused-function -Werror=attributes -fdata-sections -ffunction-sections"
 $ASFLAGS = "$MCU $DEFS $INCLUDES -Wall -fdata-sections -ffunction-sections"
 
 $LDSCRIPT = "EVT_Support\Ld\Link.ld"
@@ -63,7 +71,7 @@ $LDFLAGS = "$MCU -T$LDSCRIPT -nostartfiles -Wl,--gc-sections -Wl,-Map=$TARGET.ma
 if ($Action -eq "clean") {
     Write-Host "Cleaning..." -ForegroundColor Yellow
     Get-ChildItem -Recurse -Filter "*.o" | Remove-Item -Force -ErrorAction SilentlyContinue
-    Remove-Item -Force "$TARGET.elf", "$TARGET.hex", "$TARGET.bin", "$TARGET.map" -ErrorAction SilentlyContinue
+    Get-ChildItem "ch32v307-usbhid-latency*" -Include *.elf, *.hex, *.bin, *.map | Remove-Item -Force -ErrorAction SilentlyContinue
     Write-Host "Done." -ForegroundColor Green
     exit 0
 }
@@ -81,6 +89,9 @@ $C_SOURCES = @(
     "USB_Host\ch32v30x_usbhs_host.c",
     "USB_Host\usb_host_hid.c",
     "src\hid_report_parser.c",
+    "src\poll_sched.c",
+    "src\click.c",
+    "src\detail_pkt.c",
     "USB_Device\ch32v30x_usbfs_device.c",
     "USB_Device\usb_desc.c",
     "src\main.c",

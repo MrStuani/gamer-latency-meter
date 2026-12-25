@@ -13,8 +13,9 @@ add_compile_definitions(PICO_STDIO_USB_STDOUT_TIMEOUT_US=20000)
 
 pico_sdk_init()
 
-add_executable(medidor main.c measure.c proto.c)
+add_executable(medidor main.c measure.c proto.c selftest.c detail.c hold.c)
 pico_generate_pio_header(medidor ${CMAKE_CURRENT_LIST_DIR}/edge_ts.pio)
+pico_generate_pio_header(medidor ${CMAKE_CURRENT_LIST_DIR}/selftest.pio)
 
 target_link_libraries(medidor
     pico_stdlib
@@ -23,6 +24,7 @@ target_link_libraries(medidor
     hardware_gpio
     hardware_clocks
     hardware_sync
+    hardware_uart
 )
 
 pico_enable_stdio_usb(medidor 1)

@@ -61,19 +61,9 @@ async function connect() {
     setUi(true);
     log.m(I18N.t("log.connected"));
 
-    const loop = async () => {
-      reader = port.readable.getReader();
-      while (port) {
-        let r;
-        try { r = await reader.read(); }
-        catch (e) { if (port) log.e(I18N.t("log.readFailed") + e); break; }
-        if (r.done) break;
-        if (r.value && r.value.length) pump(r.value);
-      }
-      if (port) disconnect();
-    };
-    loop();
-    autoStatTimer = setInterval(() => { if (port) sendLine("STAT"); }, 2000);
+    reader = port.readable.getReader();
+    readLoop();
+    autoStatTimer = setInterval(autoStat, 2000);
     await sendLine("VERSION");
   } catch (e) {
     log.e(I18N.t("log.connectError") + e);
@@ -82,13 +72,46 @@ async function connect() {
   }
 }
 
-async function disconnect() {
+/* Lê até a porta fechar. Se o reader não é mais este (disconnect já soltou
+   tudo), sai quieto: o erro do cancel não é falha de leitura. */
+async function readLoop() {
+  const rd = reader;
+  const mine = () => port && reader === rd;
+  while (mine()) {
+    let r;
+    try { r = await rd.read(); }
+    catch (e) { if (mine()) log.e(I18N.t("log.readFailed") + e); break; }
+    if (r.done) break;
+    if (r.value && r.value.length) pump(r.value);
+  }
+  if (mine()) disconnect();
+}
+
+/* STAT a cada 2 s. Com o cabo solto a escrita falha; quem avisa é o laço de
+   leitura, que termina e desconecta. */
+function autoStat() {
+  if (!port || !writer) return Promise.resolve();
+  return sendLine("STAT").catch(() => {});
+}
+
+/* Solta tudo uma vez só, mesmo chamado pelo botão e pelo fim do laço ao mesmo
+   tempo. port/reader/writer vão a null antes de qualquer await: o laço de
+   leitura vê isso e não registra erro falso nem chama disconnect de novo. O
+   cancel() termina o read() pendente; sem ele releaseLock() falha. */
+let disconnecting = null;
+function disconnect() {
+  if (disconnecting) return disconnecting;
+  const p = port, rd = reader, wr = writer;
+  port = null; reader = null; writer = null;
   clearInterval(autoStatTimer);
   rejectAllWaiters(I18N.t("log.disconnected"));
-  if (reader) { try { await reader.releaseLock(); } catch {} reader = null; }
-  if (writer) { try { await writer.releaseLock(); } catch {} writer = null; }
-  if (port) { try { await port.close(); } catch {} port = null; }
-  stopClock();
-  setUi(false);
-  log.m(I18N.t("log.disconnected"));
+  disconnecting = (async () => {
+    if (rd) { try { await rd.cancel(); } catch {} try { rd.releaseLock(); } catch {} }
+    if (wr) { try { wr.releaseLock(); } catch {} }
+    if (p) { try { await p.close(); } catch {} }
+    stopClock();
+    setUi(false);
+    if (p || rd || wr) log.m(I18N.t("log.disconnected"));
+  })().finally(() => { disconnecting = null; });
+  return disconnecting;
 }

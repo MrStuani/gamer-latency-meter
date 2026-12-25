@@ -1,0 +1,24 @@
+; selftest.pio — gerador do autoteste (F1), no PIO1.
+;
+; Por par, o core 1 poe duas palavras no TX FIFO: N (atraso) e H (tempo alto).
+;   ciclo 0      : set pins, 1   -> pino A (GP6) sobe
+;   ciclos 1..N+1: jmp x--       -> N+1 voltas
+;   ciclo N+2    : set pins, 3   -> pino B (GP7) sobe
+; Atraso A -> B = N + 2 ciclos de clk_sys exatos (selftest_pio_count).
+; Depois os dois ficam altos por ~H ciclos e descem juntos. O "pull block"
+; do proximo par espera o core 1, que controla o intervalo entre pares.
+
+.program selftest_gen
+.wrap_target
+    pull block
+    mov x, osr
+    set pins, 1
+dly:
+    jmp x--, dly
+    set pins, 3
+    pull block
+    mov x, osr
+hold:
+    jmp x--, hold
+    set pins, 0
+.wrap

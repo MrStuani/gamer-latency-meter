@@ -1,0 +1,30 @@
+/* Medidor de Latência — compila e roda os testes da regra do clique do CH32 no PC
+   (node tests/click.test.mjs). Precisa de um gcc no PATH (ou em $CC). */
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const cc = process.env.CC || "gcc";
+const dir = mkdtempSync(join(tmpdir(), "click-"));
+const exe = join(dir, process.platform === "win32" ? "click_test.exe" : "click_test");
+
+try {
+  const build = spawnSync(cc, [
+    "-std=c99", "-Wall", "-Wextra", "-Werror",
+    "-I", join(root, "firmware-ch32v307", "src"),
+    join(root, "tests", "click.test.c"),
+    join(root, "firmware-ch32v307", "src", "click.c"),
+    "-o", exe
+  ], { stdio: "inherit" });
+  if (build.error) { console.error("gcc nao encontrado: " + build.error.message); process.exit(2); }
+  if (build.status !== 0) { console.error("FALHOU a compilacao"); process.exit(1); }
+
+  const run = spawnSync(exe, [], { stdio: "inherit" });
+  process.exitCode = run.status === null ? 1 : run.status;
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

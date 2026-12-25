@@ -99,6 +99,7 @@ extern void USBFS_Send_Resume(void);
 extern uint8_t USBFS_Endp_DataUp(uint8_t endp, uint8_t *pbuf, uint16_t len, uint8_t mod);
 uint8_t CDC_SendData(uint8_t *pbuf, uint16_t len);
 void CDC_WriteChar(char c);
+int  CDC_ReadByte(void);
 void CDC_WriteString(char *str);
 uint8_t CDC_Flush(void);
 

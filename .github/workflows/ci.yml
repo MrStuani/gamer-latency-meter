@@ -33,8 +33,32 @@ jobs:
       - name: App (DOM falso)
         run: node tests/app.smoke.mjs
 
+      - name: Fase B da revisão (app)
+        run: node tests/fase_b.test.mjs
+
+      - name: Fase D da revisão (comparar mouses)
+        run: node tests/fase_d.test.mjs
+
+      - name: Comparação A x B com intervalo de confiança (compare.js)
+        run: node tests/compare.test.mjs
+
+      - name: Fase E da revisão (robustez)
+        run: node tests/fase_e.test.mjs
+
+      - name: Autoteste pelo app (F1)
+        run: node tests/fase_f.test.mjs
+
+      - name: Achados da revisão final (app)
+        run: node tests/fase_g.test.mjs
+
       - name: Parser HID do CH32 (gcc do runner)
         run: node tests/hid_parser.test.mjs
+
+      - name: Cadência de polling do CH32 (gcc do runner)
+        run: node tests/poll_sched.test.mjs
+
+      - name: Regra do clique do CH32 (gcc do runner)
+        run: node tests/click.test.mjs
 
       - name: Pareamento e CONF do RP2350 (gcc do runner)
         run: node tests/measure.test.mjs
@@ -42,8 +66,41 @@ jobs:
       - name: Protocolo v2 do RP2350 (gcc do runner)
         run: node tests/proto.test.mjs
 
+      - name: Autoteste do medidor (gcc do runner)
+        run: node tests/selftest.test.mjs
+
+      - name: Detalhes do report, CH32 e medidor (gcc do runner)
+        run: node tests/detail.test.mjs
+
+      - name: Duração do pressionamento do medidor (gcc do runner)
+        run: node tests/hold.test.mjs
+
+  ch32v307:
+    name: Firmware CH32V307 (GCC comum; o build oficial é o do MounRiver)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: xPack riscv-none-embed-gcc 8.3.0-2.3
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/xpack.tar.gz" \
+            https://github.com/xpack-dev-tools/riscv-none-embed-gcc-xpack/releases/download/v8.3.0-2.3/xpack-riscv-none-embed-gcc-8.3.0-2.3-linux-x64.tar.gz
+          tar -xzf "$RUNNER_TEMP/xpack.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xpack-riscv-none-embed-gcc-8.3.0-2.3/bin" >> "$GITHUB_PATH"
+
+      # STOCK=1: interrupt("machine") no lugar do atributo da WCH (src/wch_irq.h).
+      # Serve para pegar erro de compilação; não é o binário para gravar.
+      - name: Build (bInterval e POLL=8k)
+        working-directory: firmware-ch32v307
+        run: |
+          make STOCK=1
+          make STOCK=1 POLL=8k
+          if cmp -s ch32v307-usbhid-latency-stock.bin ch32v307-usbhid-latency-8k-stock.bin; then echo "8k = bInterval"; exit 1; fi
+          make clean
+          test -z "$(find . -name '*.o')"
+
   rp2350:
-    name: Firmware RP2350
+    name: Firmware do medidor (Pico 2 / RP2350 e Pico / RP2040)
     runs-on: ubuntu-latest
     env:
       PICO_SDK_VERSION: "2.2.0"
@@ -68,8 +125,20 @@ jobs:
             -DPICO_BOARD=pico2 -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
           cmake --build build-rp2350
 
+      - name: Build para o Pico (RP2040)
+        run: |
+          cmake -S firmware-rp2350 -B build-rp2040 -G Ninja \
+            -DPICO_BOARD=pico -DPICO_SDK_PATH="$RUNNER_TEMP/pico-sdk"
+          cmake --build build-rp2040
+
       - uses: actions/upload-artifact@v4
         with:
           name: medidor-rp2350
           path: build-rp2350/medidor.uf2
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medidor-rp2040
+          path: build-rp2040/medidor.uf2
           if-no-files-found: error

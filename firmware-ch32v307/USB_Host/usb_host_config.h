@@ -77,10 +77,16 @@ extern "C" {
 #define DEF_BUS_RESET_TIME          11
 #define DEF_RE_ATTACH_TIMEOUT       100
 #define DEF_WAIT_USB_TRANSFER_CNT   1000
-/* Pior caso aceitável de espera por uma transferência dentro da ISR de 8kHz
-   (125µs). Se o device não completar neste tempo, a ISR aborta o poll e volta
-   em vez de travar vários ciclos. */
-#define DEF_ISR_TRANSFER_WAIT_CNT   32
+/* Worst-case wait, in us (TIM4), for an IN inside the poll ISR. If the device
+   does not complete in time the ISR drops the poll instead of stalling. */
+#define DEF_ISR_TRANSFER_WAIT_US    32
+/* By bus speed, set at enumeration. An 8-byte IN at low speed takes ~116 us
+   and a 64-byte one at full speed ~55 us; both overran the old 32. Full/low
+   speed devices are polled at most every 1 ms (poll_period_mode), and the ISR
+   must stay under 250 us so no TIM3 update (8 kHz) is lost. */
+#define DEF_ISR_WAIT_US_HS          32
+#define DEF_ISR_WAIT_US_FS          100
+#define DEF_ISR_WAIT_US_LS          200
 #define DEF_CTRL_TRANS_TIMEOVER_CNT 200000/20
 
 /******************************************************************************/

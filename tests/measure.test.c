@@ -52,14 +52,14 @@ static void test_conf(void) {
           c.t0pull == PULL_UP && !c.t0_rising && c.mode == 1 &&
           c.holdoff_us == 200000 && c.timeout_us == 100000, "pull=%u", c.t0pull);
     conf_echo(echo, sizeof echo, &c);
-    CHECK("eco do CONF", !strcmp(echo, "up f m 200000 100000 5000 5000"), "\"%s\"", echo);
+    CHECK("eco do CONF", !strcmp(echo, "up f m 200000 100000 5000 5000 2000000"), "\"%s\"", echo);
     CHECK("CONF de 5 campos usa repouso e silencio padrao", c.rest_us == 5000 && c.quiet_us == 5000,
           "rest=%u quiet=%u", c.rest_us, c.quiet_us);
 
     CHECK("CONF de 7 campos", conf_parse("f r c 200000 100000 0 2000", &c) == CONF_OK &&
           c.rest_us == 0 && c.quiet_us == 2000, "rest=%u quiet=%u", c.rest_us, c.quiet_us);
     conf_echo(echo, sizeof echo, &c);
-    CHECK("eco do CONF de 7 campos", !strcmp(echo, "f r c 200000 100000 0 2000"), "\"%s\"", echo);
+    CHECK("eco do CONF de 7 campos", !strcmp(echo, "f r c 200000 100000 0 2000 2000000"), "\"%s\"", echo);
     CHECK("CONF de 6 campos", conf_parse("f r c 200000 100000 0", &c) == CONF_ERR_SYNTAX, "-");
     CHECK("CONF repouso max", conf_parse("f r c 0 100000 1000001 0", &c) == CONF_ERR_RANGE, "-");
     CHECK("CONF silencio max", conf_parse("f r c 0 100000 0 1000001", &c) == CONF_ERR_RANGE, "-");
@@ -77,7 +77,7 @@ static void test_conf(void) {
 
     cfg_t d = CFG_DEFAULT_INIT;
     conf_echo(echo, sizeof echo, &d);
-    CHECK("eco do default", !strcmp(echo, "f r c 200000 100000 5000 5000"), "\"%s\"", echo);
+    CHECK("eco do default", !strcmp(echo, "f r c 200000 100000 5000 5000 2000000"), "\"%s\"", echo);
 }
 
 static void test_pairing(void) {
@@ -200,11 +200,122 @@ static void test_quiet(void) {
     CHECK("silencio 0 desliga a regra", P.pend, "pend=%d", P.pend);
 }
 
+/* O contador do PIO da a volta em 2^32 contagens (57,27 s a 150 MHz). Um clique
+   que caia uma volta depois do anterior nao pode ser tomado por repique. */
+static void test_volta_do_contador(void) {
+    for (uint32_t ms = 56900; ms <= 57900; ms += 20) {
+        setup("up f c 200000 100000");
+        uint32_t now = 1000000;
+        pair_poll(&P, now, false); pair_poll(&P, now + 10000, false); now += 10000;
+        pair_t0(&P, 5000, now); pair_t1(&P, 5000 + US(300));
+        for (uint32_t e = 100; e < ms; e += 100) pair_poll(&P, now + e * 1000, false);
+        uint32_t t = 5000u + ms * 75000u;                    /* da a volta */
+        pair_t0(&P, t, now + ms * 1000); pair_t1(&P, t + US(300));
+        CHECK("clique uma volta depois e medido", nf == 2 && F[1].type == FT_SAMPLE,
+              "%u ms: frames=%d stray=%u", ms, nf, P.stray);
+    }
+    /* T1 de uma volta atras nao vira ORDER */
+    setup("up f m 200000 100000");
+    pair_poll(&P, 1000, false); pair_poll(&P, 11000, false);
+    pair_t1(&P, 100);
+    for (uint32_t s = 1; s <= 57; s++) pair_poll(&P, s * 1000000, false);
+    pair_t0(&P, 100 + US(1000), 57267000); pair_t1(&P, 100 + US(1300));
+    CHECK("T1 antigo nao vira ORDER", nf == 1 && F[0].type == FT_SAMPLE, "frames=%d order=%u", nf, P.order);
+    /* o holdoff e o silencio normais continuam valendo */
+    setup("up f c 200000 100000 0 5000");
+    pair_poll(&P, 1000, false);
+    pair_t0(&P, 0, 1000); pair_t1(&P, US(300)); pair_poll(&P, 101000, false);
+    pair_t0(&P, US(100000), 101000);
+    CHECK("holdoff continua valendo", nf == 1 && !P.pend, "frames=%d", nf);
+}
+
+/* Numero de sessao (f[3] do frame): o core 0 decide no START, u8 sem o 0, que
+   e o que o firmware v2.0.x manda e o app le como "sem numero". */
+static void test_session_next(void) {
+    CHECK("sessao 0 -> 1", session_next(0) == 1, "%u", session_next(0));
+    CHECK("sessao 1 -> 2", session_next(1) == 2, "%u", session_next(1));
+    CHECK("sessao 254 -> 255", session_next(254) == 255, "%u", session_next(254));
+    CHECK("sessao 255 pula o 0", session_next(255) == 1, "%u", session_next(255));
+}
+
+/* E3: fila de comandos core 0 -> core 1. A ordem de envio vale (a mascara
+   antiga rodava sempre STOP antes de START) e cada CONF leva a sua config. */
+static void test_cmdq(void) {
+    cmdq_t q; cmd_t c, o;
+    cmdq_init(&q);
+    CHECK("fila vazia", !cmdq_pop(&q, &o), "%d", 0);
+
+    memset(&c, 0, sizeof c);
+    c.op = CMD_START; c.sess = 7; cmdq_push(&q, &c);
+    c.op = CMD_STOP;  c.sess = 0; cmdq_push(&q, &c);
+    CHECK("START antes de STOP: START sai primeiro", cmdq_pop(&q, &o) && o.op == CMD_START && o.sess == 7, "%u", o.op);
+    CHECK("depois o STOP", cmdq_pop(&q, &o) && o.op == CMD_STOP, "%u", o.op);
+    c.op = CMD_STOP;  cmdq_push(&q, &c);
+    c.op = CMD_START; c.sess = 8; cmdq_push(&q, &c);
+    CHECK("STOP antes de START: STOP sai primeiro", cmdq_pop(&q, &o) && o.op == CMD_STOP, "%u", o.op);
+    CHECK("depois o START com o seu numero", cmdq_pop(&q, &o) && o.op == CMD_START && o.sess == 8, "%u", o.sess);
+
+    /* dois CONF seguidos: cada um com a sua config, nenhum sobrescreve o outro */
+    cfg_t a, b;
+    conf_parse("up f c 200000 100000", &a);
+    conf_parse("down r m 50000 20000", &b);
+    c.op = CMD_CONF; c.cfg = a; cmdq_push(&q, &c);
+    c.op = CMD_CONF; c.cfg = b; cmdq_push(&q, &c);
+    CHECK("1o CONF intacto", cmdq_pop(&q, &o) && o.op == CMD_CONF && o.cfg.holdoff_us == 200000 && o.cfg.mode == 0,
+          "%lu", (unsigned long)o.cfg.holdoff_us);
+    CHECK("2o CONF intacto", cmdq_pop(&q, &o) && o.cfg.holdoff_us == 50000 && o.cfg.mode == 1,
+          "%lu", (unsigned long)o.cfg.holdoff_us);
+
+    /* cheia: recusa sem estragar o que ja esta la; da a volta no indice */
+    int n = 0;
+    c.op = CMD_STOP;
+    while (cmdq_push(&q, &c)) n++;
+    CHECK("cabem CMDQ_N - 1", n == (int)CMDQ_N - 1, "%d", n);
+    for (int i = 0; i < 3 * (int)CMDQ_N; i++) {
+        c.sess = (uint8_t)i;
+        if (!cmdq_push(&q, &c)) { cmdq_pop(&q, &o); cmdq_push(&q, &c); }
+    }
+    int k = 0; uint8_t prev = 0; bool ordered = true;
+    while (cmdq_pop(&q, &o)) { if (k && o.sess != (uint8_t)(prev + 1)) ordered = false; prev = o.sess; k++; }
+    CHECK("depois de dar a volta, em ordem", ordered && k == (int)CMDQ_N - 1, "%d", k);
+}
+
+/* RP2040 (Pico comum) a 125 MHz: 1 contagem = 2 ciclos = 16 ns. O pareamento
+   usa o hz que recebe; nada pode supor 150 MHz. */
+#define HZ40      125000000u
+#define US40(x)   ((uint32_t)((x) * 62.5))
+static void test_rp2040(void) {
+    cfg_t c;
+    CHECK("RP2040: 1 contagem = 16 ns", ticks_to_ns(1, HZ40) == 16, "%u", ticks_to_ns(1, HZ40));
+    CHECK("RP2040: 1 s", ticks_to_ns(62500000u, HZ40) == 1000000000u, "%u", ticks_to_ns(62500000u, HZ40));
+    conf_parse("up f c 200000 100000", &c);
+    memset(&P, 0, sizeof P);
+    P.emit = cap; nf = 0;
+    pair_config(&P, &c, HZ40);
+    pair_restart(&P);
+    CHECK("RP2040: holdoff de 200 ms em contagens", P.holdoff_ticks == 12500000u, "%lu", (unsigned long)P.holdoff_ticks);
+    uint32_t now = 1000000;
+    pair_poll(&P, now, false); pair_poll(&P, now + 10000, false); now += 10000;
+    pair_t0(&P, 5000, now); pair_t1(&P, 5000 + US40(300));
+    CHECK("RP2040: 300 us medidos como 300 us", nf == 1 && F[0].type == FT_SAMPLE && F[0].lat == 300000u,
+          "frames=%d lat=%u", nf, nf ? F[0].lat : 0);
+    /* a volta do contador e a ~68,7 s a 125 MHz: um clique 60 s depois ainda e medido */
+    for (uint32_t e = 100; e < 60000; e += 100) pair_poll(&P, now + e * 1000, false);
+    uint32_t t = 5000u + 60000u * 62500u;
+    pair_t0(&P, t, now + 60000000u); pair_t1(&P, t + US40(300));
+    CHECK("RP2040: clique 60 s depois e medido", nf == 2 && F[1].type == FT_SAMPLE && F[1].lat == 300000u,
+          "frames=%d", nf);
+}
+
 int main(void) {
+    test_cmdq();
+    test_rp2040();
     test_conf();
     test_pairing();
     test_rest();
     test_quiet();
+    test_volta_do_contador();
+    test_session_next();
     printf("%s %d passed, %d failed\n", fail ? "FAIL" : "ok", pass, fail);
     return fail ? 1 : 0;
 }
