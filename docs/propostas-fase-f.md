@@ -1,6 +1,6 @@
-# Propostas — fase F (F1, F3 e F4 implementados; F2 não)
+# Propostas — fase F (F1, F3 e F4, implementados)
 
-Quatro recursos novos, cada um com o mínimo para decidir se vale fazer: o que
+Três recursos novos, cada um com o mínimo para decidir se vale fazer: o que
 resolve, como funcionaria, o que muda no protocolo e o que pode dar errado.
 Todos são aditivos: o fluxo atual de medição não muda.
 
@@ -46,38 +46,6 @@ definição) e o T0 físico.
 
 **Riscos.** Erro de ligação na hora do teste. Um `holdoff` alto deixa o teste
 lento (o teste usa a configuração atual, ou uma própria e restaura no fim).
-
----
-
-## F2. Disparo automático do solenoide
-
-**Problema.** A bancada usa um solenoide para bater na fita condutiva, e hoje o
-disparo é manual. Disparos em ritmo fixo podem ficar em fase com o polling
-(125 µs ou 1 ms) e dar uma distribuição enviesada.
-
-**Proposta.** O comando `AUTO <n> <min_ms> <max_ms> <on_ms>` dispara `n` vezes,
-com intervalo sorteado uniformemente em [min, max]; `AUTO STOP` interrompe.
-O sorteio desfaz a fase com o polling.
-
-- **Hardware:** saída GP8 → resistor de 100 Ω → gate de um MOSFET canal N de
-  nível lógico (ex.: AO3400), com 100 kΩ do gate ao GND. O solenoide fica entre
-  +V e o dreno, com um diodo de roda livre em antiparalelo (1N5819 ou 1N4007).
-  Use fonte separada para o solenoide e GND comum com o Pico.
-- **Segurança:**
-  - Tempo máximo ligado imposto pelo **hardware de timer** (pulso de PWM ou
-    alarme), não por um laço de software: `on_ms` é limitado a, por exemplo,
-    50 ms, e um travamento do core não deixa a bobina ligada.
-  - O pino nasce desligado: no reset é entrada, e o pull-down de 100 kΩ segura
-    o gate em 0.
-  - Erro, `STOP`, `RESET`, desconexão USB ou watchdog desligam a saída.
-  - Ciclo de trabalho máximo (ex.: 10%), para a bobina não esquentar.
-- **T0 continua vindo da fita**, não do comando do solenoide: o atraso mecânico
-  da bobina varia de batida para batida e não entra na medida.
-- **App:** campos "disparos / intervalo mín. / máx. / tempo ligado" e um
-  botão, combinando com o D4 ("parar após N").
-
-**Riscos.** Corrente da bobina e ruído no GND do Pico (fonte separada; o
-diodo é obrigatório). Batidas repetidas podem descolar a fita.
 
 ---
 
@@ -159,11 +127,3 @@ protocolo v2 na revisão (E6). Resumo:
   no C5) se comporta como o do mouse ao segurar e soltar.
 - Escolher entre o anel do core 1 com slots de 40 bytes ou um anel separado.
 - Definir o `report@3`, provavelmente junto com o F3.
-
----
-
-### Ordem sugerida
-
-F1 primeiro: é barato e valida tudo o que vem depois. Depois F2, que torna a
-bancada repetível, e então F3 e F4, que mudam o protocolo e podem dividir o
-`report@3`.

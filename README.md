@@ -302,15 +302,15 @@ the two cursors is the sample the app reports for that click.
 
 <p align="center"><img src="docs/scope/scope-click-chain.svg" alt="Preview: T0 falls, T1_CLICK rises ~2.3 ms later on a poll, several clicks overlaid" width="760"></p>
 
-**4 — Where `T0` sits: a solenoid striking conductive tape.** The plunger
-touching the tape on the button is a metal contact, so `GP2` drops as cleanly
+**4 — Where `T0` sits: a metal contact on conductive tape.** The
+striker touching the tape on the button is a metal contact, so `GP2` drops as cleanly
 as a switch would (a short contact bounce, ignored by the holdoff). But it
 drops at the **start** of the stroke: the mouse's own switch only closes after
-the plunger has pushed the button through its travel. The app's Δt is
+the striker has pushed the button through its travel. The app's Δt is
 therefore *stroke + mouse*; probing the switch leg instead (or as a second
 channel) splits the two.
 
-<p align="center"><img src="docs/scope/scope-t0-edge.svg" alt="Preview: T0 drops when the plunger touches the tape; the mouse switch closes after the stroke; T1_CLICK rises on a poll" width="760"></p>
+<p align="center"><img src="docs/scope/scope-t0-edge.svg" alt="Preview: T0 drops when the striker touches the tape; the mouse switch closes after the stroke; T1_CLICK rises on a poll" width="760"></p>
 
 ## Building the firmware
 

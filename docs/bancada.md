@@ -1,14 +1,14 @@
 # Roteiro de bancada — o que só a placa responde
 
 O medidor roda em duas placas: Pico 2 (RP2350) e Pico (RP2040). Tudo o que
-mudou na revisão (fases A a E) passa nos testes no PC e compila para as duas,
+mudou na revisão (fases A a F) passa nos testes no PC e compila para as duas,
 mas **nada foi validado em hardware**. Este roteiro lista o que conferir, o
 resultado esperado e o espaço para anotar.
 
 **Antes de começar**
 
 - **Firmwares.** O "antes" é o commit `e656c56` (anterior ao patch). O
-  "depois" é o branch `revisao` (CH32 `v1.2.0`, medidor `v2.3.0`). Em cada
+  "depois" é o branch `revisao` (CH32 `v1.2.0`, medidor `v2.4.0`). Em cada
   medida, anote a versão do CH32 (o log de boot mostra a versão e o modo) e
   qual medidor fez a medida: o `#VER` no app diz `medidor-rp2350` (Pico 2) ou
   `medidor-rp2040` (Pico). Os itens 1 a 7 valem para as duas placas; o item 8
@@ -16,7 +16,7 @@ resultado esperado e o espaço para anotar.
 - **Não compare medidas de antes e de depois do patch entre si.** O patch muda
   a fase do poll em relação ao SOF, então o valor absoluto muda por
   construção. Compare só dentro do mesmo firmware.
-- **T0:** solenoide batendo na fita condutiva (borda limpa, como uma chave). A
+- **T0:** contato metálico na fita condutiva (borda limpa, como uma chave). A
   latência do app inclui o curso do botão. Use a mesma montagem em todos os
   itens e não mexa na fita entre medidas que serão comparadas.
 - **Osciloscópio de 1 canal.** Os atrasos entre dois sinais (item 5) são
@@ -33,7 +33,7 @@ resultado esperado e o espaço para anotar.
 enumeração deve aparecer:
 
 ```
-ch32v307-usbhid-latency v1.1.0
+ch32v307-usbhid-latency v1.2.0
 Clk: 144 MHz, poll mode: bInterval (like a PC)
 ...
 [poll] locked to SOF (HS, 125us), mode=bInterval bInterval=1 -> every 125 us
@@ -175,8 +175,8 @@ dois mouses, uma diferença menor que ele não quer dizer nada.
 3. Faça o item 7 (A contra A) também com o Pico, para ter o piso dele.
 
 **Esperado.**
-- `#VER medidor-rp2350 v2.3.0` com `hz=150000000`, e `#VER medidor-rp2040
-  v2.3.0` com `hz=125000000`.
+- `#VER medidor-rp2350 v2.4.0` com `hz=150000000`, e `#VER medidor-rp2040
+  v2.4.0` com `hz=125000000`.
 - As medianas das duas placas ficam a menos do piso uma da outra: o T0 e o T1
   são os mesmos, e só muda a resolução (13,3 ns contra 16 ns), que é muito
   menor que o espalhamento do mouse.
@@ -219,7 +219,7 @@ uns 3 s). Faça nas duas placas. Depois tire o jumper GP7 → GP3 e repita.
 ## 10. Detalhes do report pela UART (F3)
 
 **Como.** Fio curto CH32 `PB10` → Pico `GP5`, junto de um GND. Grave o CH32
-v1.2.0 e o medidor v2.3.0. O log do CH32 deve mostrar `Detail: USART3 TX on
+v1.2.0 e o medidor v2.4.0. O log do CH32 deve mostrar `Detail: USART3 TX on
 PB10 at 3000000 bps`.
 1. Meça 500 cliques e 500 amostras de movimento. Olhe `detalhes ok / perdidos`
    na tela e o `#DET` (botão STAT).

@@ -20,7 +20,7 @@
 <line x1="64" y1="310" x2="764" y2="310" stroke="#18222e"/>
 <line x1="64" y1="352" x2="764" y2="352" stroke="#18222e"/>
 <line x1="414.0" y1="58" x2="414.0" y2="394" stroke="#243142" stroke-dasharray="2 4"/>
-<text x="64" y="30" fill="#e2e8f0" font-size="16" font-weight="700">Pico · solenoid on tape: where T0 sits</text>
+<text x="64" y="30" fill="#e2e8f0" font-size="16" font-weight="700">Pico · contact on tape: where T0 sits</text>
 <text x="764" y="50" fill="#94a3b8" font-size="12.5" text-anchor="end">500 µs/div · 2 V/div · trigger CH1 ↓</text>
 <g transform="translate(512,14)"><rect width="252" height="22" rx="4" fill="#3b0d0d" stroke="#f87171"/><text x="126" y="15" fill="#fca5a5" font-size="11.5" text-anchor="middle">PREVIEW · illustrative, not a capture</text></g>
 <rect x="64" y="406" width="153.0" height="22" rx="4" fill="none" stroke="#f5d90a"/><text x="72" y="421" fill="#f5d90a" font-size="12">CH1  T0 / GP2 (tape)</text>
@@ -32,7 +32,7 @@
 <path d="M64.0,91.6 L106.0,91.6 L106.0,158.8 L108.1,111.8 L110.2,158.8 L112.3,131.9 L114.4,158.8 L764.0,158.8" fill="none" stroke="#f5d90a" stroke-width="2" stroke-linejoin="round" filter="url(#glow)" clip-path="url(#sweep)" />
 <path d="M64.0,196.6 L414.0,196.6 L414.0,263.8 L416.1,216.8 L418.2,263.8 L420.3,236.9 L422.4,263.8 L764.0,263.8" fill="none" stroke="#e879f9" stroke-width="2" stroke-linejoin="round" filter="url(#glow)" clip-path="url(#sweep)" />
 <path d="M64.0,368.8 L452.5,368.8 L452.5,301.6 L764.0,301.6" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round" filter="url(#glow)" clip-path="url(#sweep)" />
-<line x1="106.0" y1="58" x2="106.0" y2="394" stroke="#4ade80" stroke-dasharray="5 4" opacity="0.85"/><text x="110.0" y="74.8" fill="#4ade80" font-size="11.5">T0: plunger touches tape</text>
+<line x1="106.0" y1="58" x2="106.0" y2="394" stroke="#4ade80" stroke-dasharray="5 4" opacity="0.85"/><text x="110.0" y="74.8" fill="#4ade80" font-size="11.5">T0: striker touches tape</text>
 <line x1="452.5" y1="58" x2="452.5" y2="394" stroke="#4ade80" stroke-dasharray="5 4" opacity="0.85"/><text x="456.5" y="74.8" fill="#4ade80" font-size="11.5">T1</text>
 <path d="M106.0,291.1 L414.0,291.1" stroke="#e879f9" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/><path d="M112.0,287.1 L106.0,291.1 L112.0,295.1 M408.0,287.1 L414.0,291.1 L408.0,295.1" fill="none" stroke="#e879f9" stroke-width="1.5"/><text x="260.0" y="284.1" fill="#e879f9" font-size="12" text-anchor="middle">stroke: tape contact → switch closes</text>
 <path d="M414.0,324.7 L452.5,324.7" stroke="#22d3ee" stroke-width="1.5" marker-start="url(#a)" marker-end="url(#a)"/><path d="M420.0,320.7 L414.0,324.7 L420.0,328.7 M446.5,320.7 L452.5,324.7 L446.5,328.7" fill="none" stroke="#22d3ee" stroke-width="1.5"/><text x="433.2" y="317.7" fill="#22d3ee" font-size="12" text-anchor="middle"></text>
