@@ -14,8 +14,8 @@ edges with PIO state machines; a zero-dependency WebSerial web app
 > (WebSerial needs HTTPS — GitHub Pages already provides it.)
 >
 > 📦 **Prebuilt firmware** — [Releases](https://github.com/MrStuani/gamer-latency-meter/releases):
-> `pico2-medidor-latency-rp2350.uf2` (Pico 2, drag & drop; the original Pico
-> uses its own `.uf2`, see [Pico 2 and Pico](#pico-2-and-pico-rp2040)) and
+> `pico2-medidor-latency-rp2350.uf2` (Pico 2) or `pico-medidor-latency-rp2040.uf2`
+> (original Pico), drag & drop, see [Pico 2 and Pico](#pico-2-and-pico-rp2040), and
 > `ch32v307-usbhid-latency.hex`/`.bin` (v1.0.1+, flash with WCH-LinkE).
 
 <p align="center">

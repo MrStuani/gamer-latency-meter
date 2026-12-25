@@ -372,7 +372,8 @@ desde o START. No primeiro pacote com o bit do eixo, se a última borda foi há
 menos de 400 µs (o pacote chega ~55 µs depois dela), fixa
 `offset = contador do CH32 − índice da borda`. Daí em diante o pacote aponta
 a sua borda pelo contador, e um pacote perdido não desalinha os seguintes. Um
-pacote que aponte uma borda que ainda não aconteceu desfaz o alinhamento. Uma
+pacote que aponte uma borda que ainda não aconteceu desfaz o alinhamento, e dois
+seguidos que apontem para antes da borda recém-vista o refazem. Uma
 amostra sem pacote em 3 ms conta como detalhe perdido (só depois de algum
 pacote válido: sem o fio nada é perdido).
 
